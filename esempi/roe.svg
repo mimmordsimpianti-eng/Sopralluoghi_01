@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="#d9d4cc"/><rect y="250" width="400" height="50" fill="#9a958d"/>
+<rect x="110" y="40" width="180" height="200" rx="6" fill="#4b5057" stroke="#2b2e33" stroke-width="4"/><rect x="122" y="52" width="156" height="176" rx="3" fill="#6b7078"/>
+<rect x="135" y="68" width="130" height="34" rx="3" fill="#fff"/><text x="200" y="92" font-family="Arial" font-size="22" font-weight="bold" text-anchor="middle" fill="#e8751a">ROE</text>
+<g fill="#2b2e33"><rect x="140" y="115" width="120" height="8" rx="3"/><rect x="140" y="132" width="120" height="8" rx="3"/><rect x="140" y="149" width="120" height="8" rx="3"/><rect x="140" y="166" width="120" height="8" rx="3"/></g>
+<g stroke="#e8751a" stroke-width="4" fill="none"><path d="M160 240 q0 -20 -20 -30"/><path d="M200 240 v-60"/><path d="M240 240 q0 -20 20 -30"/></g><circle cx="278" cy="140" r="5" fill="#ffc000"/>
+<rect x="0" y="262" width="400" height="38" fill="#4b5057" opacity=".92"/><text x="200" y="286" font-family="Arial" font-size="15" text-anchor="middle" fill="#fff">ESEMPIO: ROE intero, aperto, con etichetta visibile</text></svg>

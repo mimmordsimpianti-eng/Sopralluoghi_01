@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="#e7dcc8"/><rect y="230" width="400" height="70" fill="#8d8a84"/>
+<rect x="40" y="60" width="90" height="170" fill="#7a5a3a"/><rect x="52" y="76" width="66" height="154" fill="#8d6a45"/><circle cx="108" cy="160" r="4" fill="#ffc000"/>
+<rect x="190" y="70" width="150" height="110" rx="6" fill="#fff" stroke="#1f3864" stroke-width="6"/><text x="265" y="152" font-family="Arial" font-size="84" font-weight="bold" text-anchor="middle" fill="#1f3864">12</text>
+<rect x="190" y="190" width="150" height="26" rx="3" fill="#1f3864"/><text x="265" y="209" font-family="Arial" font-size="15" text-anchor="middle" fill="#fff">VIA ROMA</text>
+<rect x="0" y="262" width="400" height="38" fill="#4b5057" opacity=".92"/><text x="200" y="286" font-family="Arial" font-size="15" text-anchor="middle" fill="#fff">ESEMPIO: numero civico leggibile, con la facciata</text></svg>
