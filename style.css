@@ -94,3 +94,18 @@ canvas.firma{width:100%;height:190px;border:2px dashed #8a919c;border-radius:12p
 .pp-in .seg button.on[data-v="Non accetta"]{background:var(--rosso);border-color:var(--rosso)}
 
 .ese{width:104px;height:78px;object-fit:cover;border-radius:8px;border:1px solid var(--bordo);flex:none;margin-right:10px;background:#eee}
+
+/* soluzioni: scelta singola a cerchietto e sezioni numerate */
+.seg.rad button{display:flex;align-items:center;gap:10px;text-align:left;justify-content:flex-start}
+.seg.rad button::before{content:"";flex:none;width:18px;height:18px;border-radius:50%;border:2px solid #8a97a8;background:#fff;box-sizing:border-box}
+.seg.rad button.on::before{border-color:#fff;background:#fff;box-shadow:inset 0 0 0 4px var(--blu)}
+.seg.rad.wrap{flex-wrap:wrap}
+.seg.rad.wrap button{flex:1 1 calc(50% - 8px);min-width:130px}
+.sez-sol{border-top:1px solid var(--bordo);margin-top:14px;padding-top:12px}
+.sez-sol:first-of-type{border-top:0}
+.sez-t{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;margin-bottom:6px}
+.sez-t .num{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:7px;background:#16283f;color:#fff;font-size:14px}
+.dom{border-top:1px solid #e6ebf1;margin-top:10px;padding-top:6px}
+.box-foto{border:1px dashed #b5c0cd;border-radius:10px;padding:10px;margin-top:10px;background:#f8fafc}
+.cnt-foto{margin-top:6px;font-size:14px;color:var(--rosso)}
+.cnt-foto.ok{color:var(--verde)}

@@ -116,7 +116,7 @@
       if (!em || !co) { toast('Inserisci email e codice'); return; }
       var b = $('#entra'); b.disabled = true; b.textContent = 'Accesso…';
       api('login', { email: em, codice: co }).then(function (r) {
-        S.sess = { token: r.token, nome: r.nome, email: em };
+        S.sess = { token: r.token, nome: r.nome, email: em, esterno: !!r.esterno, impresa: r.impresa || '' };
         localStorage.setItem('rds_sess', JSON.stringify(S.sess)); localStorage.setItem('rds_email', em);
         avvia();
       }).catch(function (e) {
@@ -129,6 +129,11 @@
     localStorage.removeItem('rds_sess'); S.sess = null; S.giro = null; mostraLogin();
   }
 
+  function ext() { return !!(S.sess && S.sess.esterno); }          // impresa esterna (es. AGS): solo schede, niente timbratura/GPS/ferie
+  function htmlInfo(t) {                                           // informazioni date dal cliente, inserite dall'ufficio
+    if (!t.info || !t.info.length) return '';
+    return '<div class="info" style="margin-top:8px"><b>ℹ Informazioni dal cliente</b>' + t.info.map(function (x) { return '<div>' + esc(x.l) + ': <b>' + esc(x.v) + '</b></div>'; }).join('') + '</div>';
+  }
   function stopChiusa(t) {
     return !!(t.inviata || t.stato === 'Completato' || t.stato === 'Annullato' || S.inCoda[t.id]);
   }
@@ -151,17 +156,18 @@
     var fatte = tappe.filter(stopChiusa).length;
     var nCoda = Object.keys(S.inCoda).length;
     var html =
-      '<div class="barra"><div style="flex:1"><h1>Il mio giro</h1><div class="sotto">' + esc(S.sess.nome) + (S.offline ? ' · offline' : '') + '</div></div>' +
+      '<div class="barra"><div style="flex:1"><h1>' + (ext() ? 'Sopralluoghi ' + esc(S.sess.impresa) : 'Il mio giro') + '</h1><div class="sotto">' + esc(S.sess.nome) +  + (S.offline ? ' · offline' : '') + '</div></div>' +
       (nCoda ? '<span class="chip attenzione">' + nCoda + ' da inviare</span>' : '') +
-      '<button class="btn-icona" id="agg" aria-label="Aggiorna">⟳</button><button class="btn-icona" id="assenze">Ferie</button><button class="btn-icona" id="esci">Esci</button></div>' +
-      '<div class="contenuto"><div class="data-nav"><button class="btn sec" id="prec">◀</button><div class="d">' + esc(etichettaData(S.data)) + '</div><button class="btn sec" id="succ">▶</button></div>';
+      '<button class="btn-icona" id="agg" aria-label="Aggiorna">⟳</button>' + (ext() ? '' : '<button class="btn-icona" id="assenze">Ferie</button>') + '<button class="btn-icona" id="esci">Esci</button></div>' +
+      '<div class="contenuto">' + (ext() ? '' : '<div class="data-nav"><button class="btn sec" id="prec">◀</button><div class="d">' + esc(etichettaData(S.data)) + '</div><button class="btn sec" id="succ">▶</button></div>');
     if (S.errore) html += '<div class="errore">' + esc(S.errore) + '</div>';
-    var oggiOk = S.data === isoData(new Date()), gg = giornata();
-    if (S.aperta) html += htmlAperta();
+    var oggiOk = !ext() && S.data === isoData(new Date()), gg = giornata();
+    if (S.aperta && !ext()) html += htmlAperta();
     if (oggiOk && gg.inizio) html += htmlGiornata();
     if (oggiOk && !gg.inizio) html += htmlGiornata();                       // prima si timbra l'entrata, poi compare il giro
     else if (!g) html += '<div class="vuoto">Caricamento…</div>';
     else if (!tappe.length) html += '<div class="vuoto">Nessun sopralluogo in programma per questo giorno.</div>';
+    else if (ext()) html += htmlEsterno(tappe);
     else {
       html += '<div class="info"><b>' + fatte + ' fatti su ' + tappe.length + '</b></div>';
       var nav = urlNavigaGiro(tappe);
@@ -178,7 +184,7 @@
           (t.fascia && t.fascia !== 'Libera' ? '<span class="tag giallo">' + esc(t.fascia) + '</span>' : '') +
           (t.prio === 'SCADUTO' ? '<span class="tag scaduto">Scaduto</span>' : t.prio === 'URGENTE' ? '<span class="tag urgente">Urgente</span>' : '') +
           (inCoda ? '<span class="tag giallo">In invio</span>' : (chiusa ? '<span class="tag verde">' + esc(t.inviata || t.stato) + '</span>' : '')) + '</div>' +
-          (t.noteUfficio ? '<div class="muto" style="margin-top:6px">📝 ' + esc(t.noteUfficio) + '</div>' : '') +
+          (t.noteUfficio ? '<div class="muto" style="margin-top:6px">📝 ' + esc(t.noteUfficio) + '</div>' : '') + htmlInfo(t) +
           '<div class="azioni"><a class="btn sec flex" target="_blank" rel="noopener" href="' + urlNavigaTappa(t) + '">🧭 Naviga</a>' +
           tastiChiama(t.tel, 'btn sec flex') +
           '<button class="btn flex' + (chiusa ? ' sec' : '') + '" data-id="' + esc(t.id) + '">' + (chiusa ? (S.esiti[t.id] ? '💬 Reinvia / Rivedi' : 'Rivedi') : 'Compila scheda') + '</button></div></div>';
@@ -190,12 +196,11 @@
     if (ggI) ggI.onclick = timbraEntrata;
     if (ggF) ggF.onclick = timbraUscita;
     if (apI) apI.onclick = correggiUscita;
-    trkRiprendi();
-    $('#assenze').onclick = mostraAssenze;
+    trkRiprendi(); if (ext()) bindEsterno();
+    if ($('#assenze')) $('#assenze').onclick = mostraAssenze;
     $('#esci').onclick = function () { if (confirm('Uscire dall\'app? Le schede non ancora inviate restano salvate.')) esci(); };
     $('#agg').onclick = function () { caricaGiro(true); };
-    $('#prec').onclick = function () { S.data = giorniDopo(S.data, -1); caricaGiro(); };
-    $('#succ').onclick = function () { S.data = giorniDopo(S.data, 1); caricaGiro(); };
+    if ($('#prec')) { $('#prec').onclick = function () { S.data = giorniDopo(S.data, -1); caricaGiro(); }; $('#succ').onclick = function () { S.data = giorniDopo(S.data, 1); caricaGiro(); }; }
     app.querySelectorAll('button[data-id]').forEach(function (b) { b.onclick = function () { var id = b.getAttribute('data-id'); if (S.esiti[id]) mostraRisultato(S.esiti[id]); else apriScheda(id); }; });
   }
 
@@ -218,12 +223,30 @@
   function leggiCampiCache() { try { return JSON.parse(localStorage.getItem('rds_campi')) || []; } catch (e) { return []; } }
 
   /* ---------- scheda ---------- */
-  var CFG_DEF = { minSol: 2, posizioni: ['Palifica', 'Facciata edificio', 'Pozzetto', 'Locali tecnici'], esiti: ['Fattibile', 'Fattibile con opere civili', 'Non fattibile'] };
+  var CFG_DEF = { minSol: 2, posizioni: ['Palifica', 'Facciata edificio', 'Pozzetto', 'Locali tecnici'], esiti: ['Fattibile', 'Fattibile con opere civili', 'Non fattibile'],
+    tipologie: ['Scavo', 'IRU', 'Scavo + IRU', 'OL Espletabile', 'OL non espletabile', 'Rinuncia Cliente'], minFotoSol: 3 };
   function cfg() {
     var c = null; try { c = JSON.parse(localStorage.getItem('rds_cfg')); } catch (e) { c = null; }
     return Object.assign({}, CFG_DEF, c || {}, (S.giro && S.giro.cfg) || {});
   }
   function campiCfg() { return S.giro && S.giro.campi && S.giro.campi.length ? S.giro.campi : leggiCampiCache(); }
+  /* "Tipo di intervento" e "Scavi in proprietà privata" ora si compilano dentro ogni soluzione: nella prima parte della scheda non compaiono più
+     (restano nel foglio Campi scheda solo per la colonna del registro, che l'app riempie con i valori delle soluzioni). Aggiunto il numero di UI. */
+  var CAMPI_NELLE_SOL = { tipo_intervento: 1, scavi_pp: 1 };
+  function campiPrima() {
+    var l = campiCfg().filter(function (cf) { return !CAMPI_NELLE_SOL[cf.k]; });
+    if (!l.some(function (cf) { return cf.k === 'ui'; })) {
+      var ks = l.map(function (cf) { return cf.k; }), i = ks.indexOf('civico_reale'); if (i < 0) i = ks.indexOf('civico_diverso');
+      l.splice(i + 1, 0, { k: 'ui', label: 'Numero di unità immobiliari (UI)', tipo: 'numero', obb: true, colonna: '', mostraSe: '', opzioni: [] });
+    }
+    return l;
+  }
+  function solCompilata(s) { return !!(s.tipo || s.pos || s.fea || s.roe || s.cno || s.scavoPP || s.roeDiv || s.scavoPrev || s.int); }
+  function effPP(s) { return s.scavoPP || ''; }
+  function sincScavi() {            // "scavi in proprietà privata" della scheda = Sì se almeno una soluzione lo prevede
+    var b = S.bozza, att = b.sol.filter(solCompilata);
+    b.risposte.scavi_pp = att.some(function (s) { return effPP(s) === 'Sì'; }) ? 'Sì' : (att.length && att.every(function (s) { return effPP(s) === 'No'; }) ? 'No' : '');
+  }
 
   function apriScheda(id) {
     var t = S.giro.tappe.filter(function (x) { return x.id === id; })[0];
@@ -235,12 +258,13 @@
       S.bozza = b || { id: id, esito: 'Completato', risposte: {}, sol: [], foto: [] };
       S.bozza.sol = S.bozza.sol || [];
       if (!stopChiusa(t)) { while (S.bozza.sol.length < cfg().minSol) nuovaSol(); }
+      sincScavi();
       mostraScheda();
     });
   }
   function nuovaSol() {
     var n = S.bozza.sol.reduce(function (m, x) { return Math.max(m, x.id); }, 0) + 1;
-    S.bozza.sol.push({ id: n, pos: '', roe: '', cno: '', fea: '', scavo: '', int: '', note: '' });
+    S.bozza.sol.push({ id: n, tipo: '', pos: '', roe: '', roeDiv: '', cno: '', fea: '', scavoPrev: '', scavo: '', scavoPP: '', iru: '', cestello: '', scala: '', multi: '', vicini: '', lavCli: '', int: '', note: '' });
   }
   var salvaBozzaDebounced = (function () { var tm; return function () { clearTimeout(tm); tm = setTimeout(function () { if (S.bozza) dbPut('bozze', S.bozza); }, 400); }; })();
 
@@ -270,7 +294,7 @@
 
   function aggiornaVisibilita() {
     if (typeof disegnaPP === 'function' && app.querySelector('#blocco-pp')) { var gia = !app.querySelector('#blocco-pp').classList.contains('nascosto'); if (gia !== ppVisibile()) disegnaPP(); }
-    campiCfg().forEach(function (cf) {
+    campiPrima().forEach(function (cf) {
       var el = app.querySelector('[data-campo="' + cf.k + '"]');
       if (el) el.classList.toggle('nascosto', !campoVisibile(cf));
     });
@@ -293,6 +317,7 @@
     }).catch(function () { /* riprova al prossimo invio */ }).then(function () { S.posInvio = false; });
   }
   function registraPos(ev, t) {
+    if (ext()) return;
     var e = { id: uuid(), ev: ev, sopr: t ? t.id : '', ts: new Date().toISOString() };
     Dich.gps().then(function (g) { if (g) { e.lat = g.lat; e.lon = g.lon; e.acc = g.acc; } }).catch(function () { /* senza posizione */ })
       .then(function () { var c = posCoda(); c.push(e); posSalva(c); return inviaPos(); });
@@ -336,7 +361,7 @@
   var TRK_KEY = 'rds_trk', TRK_MS = 3 * 60000;
   function trkCoda() { try { return JSON.parse(localStorage.getItem(TRK_KEY)) || []; } catch (e) { return []; } }
   function trkSalva(c) { try { localStorage.setItem(TRK_KEY, JSON.stringify(c.slice(-600))); } catch (e) { /* ignora */ } }
-  function trkAttivo() { var g = giornata(); return !!g.inizio && !g.fine && !!S.sess; }
+  function trkAttivo() { var g = giornata(); return !ext() && !!g.inizio && !g.fine && !!S.sess; }
   function trkCampiona() {
     if (!trkAttivo() || S.trkBusy || !navigator.geolocation) return;
     S.trkBusy = true;
@@ -370,7 +395,7 @@
 
   /* ---- sincronizza con il server (app reinstallata, altro telefono) e gestisce l'uscita dimenticata ---- */
   function sincTimbratura() {
-    if (!navigator.onLine || !S.sess || !configurata()) return;
+    if (ext() || !navigator.onLine || !S.sess || !configurata()) return;
     api('timbraStato').then(function (j) {
       var g = giornata();
       if (j.oggi && j.oggi.inizio && !g.inizio) { g.inizio = j.oggi.inizio; if (j.oggi.fine) g.fine = j.oggi.fine; salvaGiornata(g); }
@@ -395,6 +420,74 @@
     if (!motivo) { toast('Scrivi il motivo'); return; }
     api('timbraCorreggi', { data: S.aperta.data, ora: ora, motivo: motivo }).then(function () { S.aperta = null; toast('Inviato all\'ufficio'); mostraGiro(); })
       .catch(function (e) { toast('Non inviato: ' + e.message); });
+  }
+
+  /* ---------- impresa esterna (es. AGS): vede tutti i propri OLO e si studia il giro da sola ---------- */
+  function mgChiave() { return 'rds_mg_' + isoData(new Date()) + '_' + (S.sess ? S.sess.email : ''); }
+  function mgGet() { try { return JSON.parse(localStorage.getItem(mgChiave())) || []; } catch (e) { return []; } }
+  function mgSet(a) { try { localStorage.setItem(mgChiave(), JSON.stringify(a)); } catch (e) { /* ignora */ } }
+  function cardEsterna(t, k, tot) {
+    var chiusa = stopChiusa(t), inCoda = !!S.inCoda[t.id], scelta = k >= 0, altrui = !!(t.presa && !t.presa.mia) && !chiusa;
+    return '<div class="card' + (chiusa ? ' fatta' : '') + '" data-q="' + esc((t.olo + ' ' + t.comune + ' ' + t.indirizzo + ' ' + t.cliente + ' ' + t.soc).toLowerCase()) + '" data-com="' + esc(String(t.comune).toLowerCase()) + '">' +
+      '<div class="riga">' + (scelta ? '<div class="num">' + (k + 1) + '</div>' : chiusa ? '<div class="num">✓</div>' : '') +
+      '<div style="flex:1;min-width:0"><div class="titolo">' + esc(t.olo) + '</div><div class="muto">' + esc(t.comune) + ' · ' + esc(t.indirizzo) + (t.cliente ? ' · ' + esc(t.cliente) : '') + '</div><div class="muto">' + esc(t.soc) + '</div></div>' +
+      (scelta ? '<div class="azioni" style="margin:0"><button type="button" class="btn sec" data-mg="su:' + esc(t.id) + '"' + (k === 0 ? ' disabled' : '') + '>▲</button><button type="button" class="btn sec" data-mg="giu:' + esc(t.id) + '"' + (k === tot - 1 ? ' disabled' : '') + '>▼</button><button type="button" class="btn sec" data-mg="del:' + esc(t.id) + '">✕</button></div>' : '') + '</div>' +
+      '<div style="margin-top:6px">' + (t.giorni !== undefined && !chiusa ? '<span class="tag ' + (t.giorni >= 4 ? 'scaduto' : t.giorni >= 3 ? 'urgente' : '') + '">in attesa da ' + t.giorni + ' gg</span>' : '') +
+      (altrui ? '<span class="tag giallo">In carico a ' + esc(t.presa.da) + '</span>' : '') + (scelta ? '<span class="tag verde">preso da te</span>' : '') +
+      (inCoda ? '<span class="tag giallo">In invio</span>' : (chiusa ? '<span class="tag verde">' + esc(t.inviata || t.stato) + '</span>' : '')) + '</div>' +
+      (t.noteUfficio ? '<div class="muto" style="margin-top:6px">📝 ' + esc(t.noteUfficio) + '</div>' : '') + htmlInfo(t) +
+      '<div class="azioni">' + (!chiusa && !scelta && !altrui ? '<button type="button" class="btn sec flex" data-mg="add:' + esc(t.id) + '">＋ Nel mio giro</button>' : '') +
+      '<a class="btn sec flex" target="_blank" rel="noopener" href="' + urlNavigaTappa(t) + '">🧭 Naviga</a>' + tastiChiama(t.tel, 'btn sec flex') +
+      '<button class="btn flex' + (chiusa ? ' sec' : '') + '" data-id="' + esc(t.id) + '"' + (altrui ? ' disabled' : '') + '>' + (chiusa ? (S.esiti[t.id] ? '💬 Reinvia / Rivedi' : 'Rivedi') : 'Compila scheda') + '</button></div></div>';
+  }
+  function htmlEsterno(tappe) {
+    var perId = {}; tappe.forEach(function (t) { perId[t.id] = t; });
+    var mg = mgGet().filter(function (id) { var t = perId[id]; return t && !stopChiusa(t) && !(t.presa && !t.presa.mia); });      // quelli presi da un collega escono dal mio giro
+    var aperte = tappe.filter(function (t) { return !stopChiusa(t); }), chiuse = tappe.filter(stopChiusa);
+    var html = '<div class="info"><b>' + aperte.length + ' sopralluoghi da fare</b>' + (chiuse.length ? ' · ' + chiuse.length + ' chiusi oggi' : '') + '<br>Scegli tu quali fare oggi con “＋ Nel mio giro” e mettili nell\'ordine che preferisci.</div>';
+    html += '<h2 class="sez">Il mio giro di oggi (' + mg.length + ')</h2>';
+    if (!mg.length) html += '<div class="muto">Nessuna tappa scelta.</div>';
+    else {
+      var nav = urlNavigaGiro(mg.map(function (id) { return perId[id]; }));
+      if (nav) html += '<a class="btn grande sec" style="margin-bottom:10px" target="_blank" rel="noopener" href="' + nav + '">🧭 Naviga il mio giro</a>';
+      mg.forEach(function (id, k) { html += cardEsterna(perId[id], k, mg.length); });
+    }
+    html += '<h2 class="sez">Tutti i miei sopralluoghi</h2><input type="text" id="filtro" placeholder="Cerca OLO, comune, indirizzo, cliente…" value="' + esc(S.filtro || '') + '">';
+    var gruppi = {}, inMg = {}; mg.forEach(function (id) { inMg[id] = 1; });
+    aperte.filter(function (t) { return !inMg[t.id]; }).forEach(function (t) { var c = String(t.comune || '—'); (gruppi[c] = gruppi[c] || []).push(t); });
+    Object.keys(gruppi).sort(function (a, b) { return Math.max.apply(null, gruppi[b].map(function (t) { return t.giorni || 0; })) - Math.max.apply(null, gruppi[a].map(function (t) { return t.giorni || 0; })) || a.localeCompare(b); })
+      .forEach(function (c) {
+        html += '<h3 class="sez" style="font-size:15px" data-grp="' + esc(c.toLowerCase()) + '">' + esc(c) + ' · ' + gruppi[c].length + '</h3>';
+        gruppi[c].sort(function (a, b) { return (b.giorni || 0) - (a.giorni || 0); }).forEach(function (t) { html += cardEsterna(t, -1, 0); });
+      });
+    if (chiuse.length) { html += '<h2 class="sez">Chiusi oggi</h2>'; chiuse.forEach(function (t) { html += cardEsterna(t, -1, 0); }); }
+    return html;
+  }
+  function filtraEsterno() {
+    var q = ($('#filtro').value || '').trim().toLowerCase(); S.filtro = q;
+    var visibili = {};
+    app.querySelectorAll('.card[data-q]').forEach(function (c) { var ok = !q || c.getAttribute('data-q').indexOf(q) >= 0; if (c.querySelector('[data-mg^="su:"]')) ok = true; c.style.display = ok ? '' : 'none'; if (ok) visibili[c.getAttribute('data-com')] = 1; });
+    app.querySelectorAll('[data-grp]').forEach(function (h) { h.style.display = !q || visibili[h.getAttribute('data-grp')] ? '' : 'none'; });
+  }
+  function bindEsterno() {
+    var f = $('#filtro'); if (f) { f.oninput = filtraEsterno; if (S.filtro) filtraEsterno(); }
+    app.querySelectorAll('button[data-mg]').forEach(function (b) {
+      b.onclick = function () {
+        var p = b.getAttribute('data-mg').split(':'), az = p[0], id = p.slice(1).join(':'), mg = mgGet(), i = mg.indexOf(id);
+        var tp = S.giro && S.giro.tappe.filter(function (x) { return x.id === id; })[0];
+        if (az === 'add' && i < 0) {                                              // presa in carico: serve la connessione, così i colleghi la vedono subito
+          if (!navigator.onLine) { toast('Serve la connessione per prendere in carico'); return; }
+          b.disabled = true;
+          api('prendi', { id: id }).then(function () { if (tp) tp.presa = { da: S.sess.nome, mia: true }; mg.push(id); mgSet(mg); mostraGiro(); })
+            .catch(function (e) { toast(e.message); if (e.auth) esci(); else caricaGiro(true); });
+          return;
+        }
+        if (az === 'del' && i >= 0) { mg.splice(i, 1); if (tp) tp.presa = null; if (navigator.onLine) api('rilascia', { id: id }).catch(function () { /* resta occupato fino a domani */ }); }
+        else if (az === 'su' && i > 0) { mg[i] = mg[i - 1]; mg[i - 1] = id; }
+        else if (az === 'giu' && i >= 0 && i < mg.length - 1) { mg[i] = mg[i + 1]; mg[i + 1] = id; }
+        mgSet(mg); mostraGiro();
+      };
+    });
   }
 
   /* ---------- ferie, permessi, malattia ---------- */
@@ -582,25 +675,54 @@
 
   function htmlSel(opz, v) { return '<option value="">— scegli —</option>' + opz.map(function (o) { return '<option' + (v === o ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join(''); }
 
+  function solPP_(b) { return b.sol.filter(function (z) { return z.scavoPP === 'Sì'; })[0] || null; }   // la dichiarazione del cliente si apre sotto la prima soluzione con scavo in proprietà privata
   function htmlSol(s, i, chiusa) {
-    var c = cfg(), id = s.id;
+    var c = cfg(), id = s.id, b = S.bozza, nf = b.foto.filter(function (f) { return f.sol === id; }).length;
     return '<div class="card sol" data-sol="' + id + '"><div class="riga"><div class="titolo" style="flex:1">Soluzione ' + (i + 1) + '</div>' +
       (chiusa ? '' : '<button class="btn-icona sm" data-delsol="' + id + '" aria-label="Elimina soluzione">🗑</button>') + '</div>' +
-      '<label class="etic">Posizione <span class="obb">*</span></label><select data-s="' + id + '" data-f="pos">' + htmlSel(c.posizioni, s.pos) + '</select>' +
-      '<div class="due"><div><label class="etic">ROE</label><input type="text" data-s="' + id + '" data-f="roe" value="' + esc(s.roe) + '"></div>' +
-      '<div><label class="etic">CNO</label><input type="text" data-s="' + id + '" data-f="cno" value="' + esc(s.cno) + '"></div></div>' +
-      '<label class="etic">Esito fattibilità <span class="obb">*</span></label><select data-s="' + id + '" data-f="fea">' + htmlSel(c.esiti, s.fea) + '</select>' +
-      '<label class="etic">Scavo</label><input type="text" data-s="' + id + '" data-f="scavo" placeholder="es. 15 m su asfalto" value="' + esc(s.scavo) + '">' +
-      '<label class="etic">Intervento</label><textarea data-s="' + id + '" data-f="int">' + esc(s.int) + '</textarea>' +
-      '<label class="etic">Note</label><textarea data-s="' + id + '" data-f="note">' + esc(s.note) + '</textarea>' +
-      htmlFoto(String(id), 'Foto della soluzione', chiusa) + '</div>';
+      '<div class="sez-sol"><label class="etic">Tipologia della soluzione <span class="obb">*</span></label>' + segSol(id, 'tipo', s.tipo, chiusa, c.tipologie) + '</div>' +
+      sezSol(1, 'Posizione e ROE',
+        '<label class="etic">Posizione <span class="obb">*</span></label><select data-s="' + id + '" data-f="pos">' + htmlSel(c.posizioni, s.pos) + '</select>' +
+        '<div class="due"><div><label class="etic">ROE</label><input type="text" data-s="' + id + '" data-f="roe" value="' + esc(s.roe) + '"></div>' +
+        '<div><label class="etic">CNO</label><input type="text" data-s="' + id + '" data-f="cno" value="' + esc(s.cno) + '"></div></div>' +
+        '<div class="solo-compl"><div class="dom"><label class="etic">Il ROE è diverso da quello indicato da NIO (cambio ROE)? <span class="obb">*</span></label>' + segSol(id, 'roeDiv', s.roeDiv, chiusa) + '</div>' +
+        cardObb(OBB_ROE, chiaveRoe(s), b, chiusa) + '</div>' +
+        '<label class="etic">Esito fattibilità <span class="obb">*</span></label><select data-s="' + id + '" data-f="fea">' + htmlSel(c.esiti, s.fea) + '</select>') +
+      sezSol(2, 'Opere civili',
+        domSol(id, 'scavoPrev', 'È previsto uno scavo?', s.scavoPrev, chiusa) +
+        (s.scavoPrev === 'Sì' ? '<label class="etic">Dettaglio scavo</label><input type="text" data-s="' + id + '" data-f="scavo" placeholder="es. 15 m su asfalto" value="' + esc(s.scavo) + '">' : '') +
+        domSol(id, 'iru', 'È previsto l\'utilizzo di tratte IRU?', s.iru, chiusa)) +
+      sezSol(3, 'Scavo in proprietà privata',
+        domSol(id, 'scavoPP', 'È previsto scavo in proprietà privata?', s.scavoPP, chiusa) +
+        (solPP_(b) === s ? '<div id="blocco-pp" class="nascosto"></div>' : '')) +
+      sezSol(4, 'Attrezzature e posa',
+        domSol(id, 'cestello', 'È necessario il cestello?', s.cestello, chiusa) +
+        domSol(id, 'scala', 'È necessaria la scala alta?', s.scala, chiusa) +
+        domSol(id, 'multi', 'È necessario posare il Multifibra?', s.multi, chiusa)) +
+      sezSol(5, 'Permessi e lavori a carico del cliente',
+        domSol(id, 'vicini', 'È necessario il permesso dei vicini?', s.vicini, chiusa) +
+        domSol(id, 'lavCli', 'Sono necessari lavori a carico del cliente?', s.lavCli, chiusa)) +
+      sezSol(6, 'Descrizione e foto della soluzione',
+        '<label class="etic">Descrizione della soluzione <span class="obb">*</span></label><textarea data-s="' + id + '" data-f="int">' + esc(s.int) + '</textarea>' +
+        '<label class="etic">Altro</label><textarea data-s="' + id + '" data-f="note">' + esc(s.note) + '</textarea>' +
+        '<div class="box-foto">' + htmlFoto(String(id), 'Foto della soluzione <span class="obb">*</span>', chiusa) +
+        '<div class="muto">Almeno ' + c.minFotoSol + ' foto della soluzione (percorso, punti di posa, criticità).</div>' +
+        '<div class="cnt-foto ' + (nf >= c.minFotoSol ? 'ok' : '') + '"><b>' + nf + ' foto caricate (minimo ' + c.minFotoSol + ')</b></div></div>') + '</div>';
   }
   /* foto obbligatorie del sopralluogo completato: ognuna ha il suo riquadro, un esempio e la sola fotocamera (niente galleria) */
+  var OBB_ROE = { k: 'ROE', titolo: 'Foto del ROE', ese: 'esempi/roe', regola: 'Inquadra tutto il ROE (ripartitore ottico di edificio), aperto e con l\'etichetta visibile, in modo che si capisca dove si trova.', np: 'ROE non presente', coord: true };
   var FOTO_OBB = [
-    { k: 'ROE', titolo: 'Foto del ROE', ese: 'esempi/roe', regola: 'Inquadra tutto il ROE (ripartitore ottico di edificio), aperto e con l\'etichetta visibile, in modo che si capisca dove si trova.', np: 'ROE non presente', coord: true },
     { k: 'Civico', titolo: 'Foto del numero civico', ese: 'esempi/civico', regola: 'Il numero civico deve essere leggibile, con un po\' di facciata attorno.', np: '', coord: true },
     { k: 'Targhetta amministratore', titolo: 'Targhetta dell\'amministratore', ese: 'esempi/targhetta', regola: 'Foto ravvicinata e leggibile della targa con nome e recapito dell\'amministratore.', np: 'Targhetta non presente' }
   ];
+  /* la foto e le coordinate del ROE sono dentro ogni soluzione: categoria 'ROE#<id soluzione>' */
+  function defObb(cat) { if (String(cat).indexOf('ROE#') === 0) return OBB_ROE; return FOTO_OBB.filter(function (o) { return o.k === cat; })[0] || null; }
+  function chiaveRoe(s) { return 'ROE#' + s.id; }
+  function nomeCat(b, cat) {
+    if (String(cat).indexOf('ROE#') !== 0) return cat;
+    var i = b.sol.map(function (z) { return z.id; }).indexOf(+String(cat).slice(4));
+    return 'ROE soluzione ' + (i + 1);
+  }
   function testoCoord(c) {
     if (!c) return 'Non rilevate: si rilevano da sole con la foto, oppure premi Rileva.';
     return c.lat.toFixed(6) + ', ' + c.lon.toFixed(6) + ' (±' + Math.round(c.acc || 0) + ' m)' + (c.acc > 50 ? ' ⚠ precisione bassa: riprova all\'aperto' : '') + ' · ' + oraBreve(c.ts);
@@ -614,30 +736,48 @@
       if (!prec || !silenzioso || g.acc <= prec.acc) {                          // con la foto si tiene la lettura più precisa
         b.coord[k] = { lat: g.lat, lon: g.lon, acc: Math.round(g.acc), ts: new Date().toISOString() };
         dbPut('bozze', b);
-        var el = $('#co-' + k); if (el) el.textContent = testoCoord(b.coord[k]);
+        var el = document.getElementById('co-' + k); if (el) el.textContent = testoCoord(b.coord[k]);
       }
     });
   }
-  function htmlFotoObb(b, chiusa) {
-    return '<div id="blocco-obb"><h2 class="sez">Foto obbligatorie <span class="obb">*</span></h2>' +
-      '<div class="info">Ogni foto va scattata ora, con la fotocamera: sull\'immagine compaiono data, ora e indirizzo. Le foto sfocate o troppo scure vengono respinte. Foto che non mostrano quanto richiesto non sono accettate dall\'ufficio.</div>' +
-      FOTO_OBB.map(function (o) {
-        return '<div class="card"><div class="riga" style="align-items:flex-start"><img class="ese" src="' + o.ese + '.jpg" onerror="this.onerror=null;this.src=\'' + o.ese + '.svg\'" alt="esempio"><div style="flex:1"><b>' + esc(o.titolo) + '</b>' +
-        (o.np ? '' : ' <span class="obb">*</span>') + '<div class="muto">' + esc(o.regola) + '</div></div></div>' +
-        (chiusa ? '' : '<div class="azioni"><button type="button" class="btn flex" data-scatta="cat:' + esc(o.k) + '">📷 Scatta</button></div>') +
-        '<div class="foto-griglia" data-grid="cat:' + esc(o.k) + '"></div>' +
-        (o.coord ? '<div class="coord" data-coord="' + esc(o.k) + '" style="margin-top:8px"><label class="etic">Coordinate ' + esc(o.k === 'ROE' ? 'del ROE' : 'del civico') + (o.np ? '' : ' <span class="obb">*</span>') + '</label>' +
-          '<div class="riga"><div id="co-' + esc(o.k) + '" class="muto" style="flex:1">' + testoCoord(b.coord && b.coord[o.k]) + '</div>' + (chiusa ? '' : '<button type="button" class="btn sec" data-rileva="' + esc(o.k) + '">📍 Rileva</button>') + '</div></div>' : '') +
-        (o.np ? '<label class="chk"><input type="checkbox" data-np="' + esc(o.k) + '"' + ((b.np || {})[o.k] ? ' checked' : '') + (chiusa ? ' disabled' : '') + '> ' + esc(o.np) + '</label>' : '') + '</div>';
-      }).join('') + '</div>';
+  function cardObb(o, key, b, chiusa) {
+    var et = o.k === 'ROE' ? 'del ROE' : 'del civico';
+    return '<div class="card"><div class="riga" style="align-items:flex-start"><img class="ese" src="' + o.ese + '.jpg" onerror="this.onerror=null;this.src=\'' + o.ese + '.svg\'" alt="esempio"><div style="flex:1"><b>' + esc(o.titolo) + '</b>' +
+      (o.np ? '' : ' <span class="obb">*</span>') + '<div class="muto">' + esc(o.regola) + '</div></div></div>' +
+      (chiusa ? '' : '<div class="azioni"><button type="button" class="btn flex" data-scatta="cat:' + esc(key) + '">📷 Scatta</button></div>') +
+      '<div class="foto-griglia" data-grid="cat:' + esc(key) + '"></div>' +
+      (o.coord ? '<div class="coord" data-coord="' + esc(key) + '" style="margin-top:8px"><label class="etic">Coordinate ' + et + (o.np ? '' : ' <span class="obb">*</span>') + '</label>' +
+        '<div class="riga"><div id="co-' + esc(key) + '" class="muto" style="flex:1">' + testoCoord(b.coord && b.coord[key]) + '</div>' + (chiusa ? '' : '<button type="button" class="btn sec" data-rileva="' + esc(key) + '">📍 Rileva</button>') + '</div></div>' : '') +
+      (o.np ? '<label class="chk"><input type="checkbox" data-np="' + esc(key) + '"' + ((b.np || {})[key] ? ' checked' : '') + (chiusa ? ' disabled' : '') + '> ' + esc(o.np) + '</label>' : '') + '</div>';
   }
+  var INFO_FOTO = '<div class="info">Ogni foto va scattata ora, con la fotocamera: sull\'immagine compaiono data, ora e indirizzo. Le foto sfocate o troppo scure vengono respinte. Foto che non mostrano quanto richiesto non sono accettate dall\'ufficio.</div>';
+  /* civico: coordinate (Rileva) e foto, sempre, sia che il civico coincida con quello indicato sia che cambi */
+  function htmlCivico(b, chiusa) {
+    var o = FOTO_OBB[0];
+    return '<div id="blocco-civico" class="solo-compl"><label class="etic">Civico: coordinate e foto <span class="obb">*</span></label>' + INFO_FOTO + cardObb(o, o.k, b, chiusa) + '</div>';
+  }
+  function htmlFotoObb(b, chiusa) {
+    return '<div id="blocco-obb" class="solo-compl"><h2 class="sez">Targhetta amministratore</h2>' + cardObb(FOTO_OBB[1], FOTO_OBB[1].k, b, chiusa) + '</div>';
+  }
+  function segSol(id, f, v, chiusa, opz) {
+    var lista = opz || ['Sì', 'No'];
+    return '<div class="seg rad' + (opz ? ' wrap' : '') + '">' + lista.map(function (o) { return '<button type="button" data-ss="' + id + '" data-sf="' + f + '" data-v="' + esc(o) + '" class="' + (v === o ? 'on' : '') + '"' + (chiusa ? ' disabled' : '') + '>' + esc(o) + '</button>'; }).join('') + '</div>';
+  }
+  function domSol(id, f, testo, v, chiusa) { return '<div class="dom"><label class="etic">' + esc(testo) + ' <span class="obb">*</span></label>' + segSol(id, f, v, chiusa) + '</div>'; }
+  function sezSol(n, titolo, corpo) { return '<div class="sez-sol"><div class="sez-t"><span class="num">' + n + '</span>' + esc(titolo) + '</div>' + corpo + '</div>'; }
   function htmlFoto(target, titolo, chiusa) {
     return '<label class="etic">' + titolo + '</label>' + (chiusa ? '' : '<div class="azioni"><button class="btn flex" data-scatta="' + target + '">📷 Scatta</button><button class="btn sec flex" data-galleria="' + target + '">🖼 Galleria</button></div>') +
       '<div class="foto-griglia" data-grid="' + target + '"></div>';
   }
 
+  function htmlCampiConCivico(campi, b, chiusa) {
+    var ks = campi.map(function (cf) { return cf.k; }), i = ks.indexOf('civico_reale'); if (i < 0) i = ks.indexOf('civico_diverso');
+    var h = campi.map(htmlCampo); h.splice(i + 1, 0, htmlCivico(b, chiusa));
+    return h.join('');
+  }
+
   function mostraScheda() {
-    var t = S.stop, b = S.bozza, campi = campiCfg(), chiusa = stopChiusa(t);
+    var t = S.stop, b = S.bozza, campi = campiPrima(), chiusa = stopChiusa(t);
     var y = window.scrollY || 0;
     app.innerHTML =
       '<div class="barra"><button class="btn-icona" id="indietro">← Giro</button><div style="flex:1"><h1>' + esc(t.comune) + '</h1><div class="sotto">' + esc(t.soc) + ' · ' + esc(t.olo) + '</div></div></div>' +
@@ -645,14 +785,14 @@
       '<div class="card"><div class="titolo">' + esc(t.indirizzo) + '</div><div class="muto">' + esc(t.comune) + ' (' + esc(t.prov) + ')</div>' +
       (t.cliente ? '<div style="margin-top:6px">👤 ' + esc(t.cliente) + '</div>' : '') +
       (t.tel ? '<div class="azioni" style="margin-top:6px">' + numeriTel(t.tel).map(function (n) { return '<a class="btn sec" href="tel:' + esc(n) + '">📞 ' + esc(n) + '</a>'; }).join('') + '</div>' : '') +
-      (t.noteUfficio ? '<div class="muto" style="margin-top:6px">📝 ' + esc(t.noteUfficio) + '</div>' : '') + '</div>' +
+      (t.noteUfficio ? '<div class="muto" style="margin-top:6px">📝 ' + esc(t.noteUfficio) + '</div>' : '') + htmlInfo(t) + '</div>' +
       (chiusa ? '<div class="info">Questo sopralluogo risulta già chiuso (' + esc(t.inviata || t.stato) + '). Puoi guardarlo, ma l\'invio è bloccato.</div>' : '') +
       '<label class="etic">Esito del sopralluogo</label><div class="seg" id="esito">' +
       ['Completato', 'Da rimodulare', 'Annullato'].map(function (o) { return '<button type="button" data-esito="' + o + '" class="' + (b.esito === o ? 'on' : '') + '">' + o + '</button>'; }).join('') + '</div>' +
       '<div id="blocco-rim" class="nascosto"><div class="info" style="border-left:4px solid var(--arancio)"><b>DA RIMODULARE</b><br>Scrivi il motivo e scatta una foto che dimostri che sei presente al civico: senza foto non puoi chiudere. Il sopralluogo torna in “Da fare” per l\'ufficio (la SLA continua a salire).</div>' +
       '<label class="etic">Motivo del rimodulo <span class="obb">*</span></label><textarea id="motivo-rim" placeholder="es. cliente assente, accesso non possibile, indirizzo errato…">' + esc(b.motivo || '') + '</textarea></div>' +
-      '<div id="campi">' + campi.map(htmlCampo).join('') + '</div>' +
-      '<div id="blocco-pp" class="nascosto"></div>' + htmlFotoObb(b, chiusa) +
+      '<div id="campi">' + htmlCampiConCivico(campi, b, chiusa) + '</div>' +
+      (solPP_(b) ? '' : '<div id="blocco-pp" class="nascosto"></div>') + htmlFotoObb(b, chiusa) +
       '<div id="blocco-sol"><h2 class="sez">Soluzioni</h2>' + b.sol.map(function (s, i) { return htmlSol(s, i, chiusa); }).join('') +
       (chiusa ? '' : '<button class="btn sec grande" id="addsol">＋ Aggiungi soluzione</button>') + '</div>' +
       '<h2 class="sez" id="tit-foto">Foto generali</h2>' + htmlFoto('gen', 'Foto del sopralluogo', chiusa) +
@@ -664,7 +804,7 @@
       $('#blocco-rim').classList.toggle('nascosto', !rim);
       $('#campi').classList.toggle('nascosto', rim);
       $('#blocco-sol').classList.toggle('nascosto', rim);
-      $('#blocco-obb').classList.toggle('nascosto', b.esito !== 'Completato');
+      app.querySelectorAll('.solo-compl').forEach(function (el) { el.classList.toggle('nascosto', b.esito !== 'Completato'); });
       $('#tit-foto').textContent = rim ? 'Foto al civico (obbligatoria)' : 'Foto generali';
       disegnaPP();
     }
@@ -693,13 +833,30 @@
         if (s) { s[x.dataset.f] = x.value; salvaBozzaDebounced(); }
       };
     });
+    app.querySelectorAll('button[data-ss]').forEach(function (x) {
+      x.onclick = function () {
+        var z = b.sol.filter(function (q) { return String(q.id) === x.dataset.ss; })[0]; if (!z) return;
+        z[x.dataset.sf] = (z[x.dataset.sf] === x.dataset.v) ? '' : x.dataset.v;
+        x.parentNode.querySelectorAll('button').forEach(function (y2) { y2.classList.toggle('on', z[x.dataset.sf] === y2.dataset.v); });
+        var sf = x.dataset.sf;
+        if (sf === 'tipo' && z.tipo) {                                  // la tipologia precompila scavo e IRU (modificabili)
+          var sc = z.tipo === 'Scavo' || z.tipo === 'Scavo + IRU', ir = z.tipo === 'IRU' || z.tipo === 'Scavo + IRU';
+          if (!z.scavoPrev && (sc || ir)) z.scavoPrev = sc ? 'Sì' : 'No';
+          if (!z.iru && (sc || ir)) z.iru = ir ? 'Sì' : 'No';
+        }
+        sincScavi(); aggiornaVisibilita();
+        if (sf === 'tipo' || sf === 'scavoPrev' || sf === 'scavoPP') { dbPut('bozze', b); mostraScheda(); return; }
+        salvaBozzaDebounced();
+      };
+    });
     app.querySelectorAll('[data-delsol]').forEach(function (x) {
       x.onclick = function () {
         if (!confirm('Eliminare questa soluzione e le sue foto?')) return;
         var id = +x.dataset.delsol;
         b.sol = b.sol.filter(function (z) { return z.id !== id; });
-        b.foto = b.foto.filter(function (f) { return f.sol !== id; });
-        dbPut('bozze', b); mostraScheda();
+        b.foto = b.foto.filter(function (f) { return f.sol !== id && f.cat !== 'ROE#' + id; });
+        if (b.coord) delete b.coord['ROE#' + id]; if (b.np) delete b.np['ROE#' + id];
+        sincScavi(); dbPut('bozze', b); mostraScheda();
       };
     });
     if ($('#addsol')) $('#addsol').onclick = function () { nuovaSol(); dbPut('bozze', b); mostraScheda(); };
@@ -773,7 +930,7 @@
     var cat = (target && String(target).indexOf('cat:') === 0) ? String(target).slice(4) : null;
     var sol = (!cat && target && target !== 'gen') ? +target : null;
     var t = S.stop, ts = new Date(), timbro = cat && t ? (t.olo || t.id) + ' · ' + t.indirizzo + ', ' + t.comune + ' · ' + pad(ts.getDate()) + '/' + pad(ts.getMonth() + 1) + '/' + ts.getFullYear() + ' ' + pad(ts.getHours()) + ':' + pad(ts.getMinutes()) : '';
-    if (cat && FOTO_OBB.some(function (o) { return o.k === cat && o.coord; })) rilevaCoord(cat, true);
+    var dObb = cat && defObb(cat); if (dObb && dObb.coord) rilevaCoord(cat, true);
     toast('Preparo ' + files.length + ' foto…');
     files.reduce(function (p, f) {
       return p.then(function () {
@@ -802,7 +959,7 @@
   function dataOra(d) { return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
   function soloAscii(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9_\-]+/g, '_').replace(/^_+|_+$/g, '').substring(0, 40) || 'ND'; }
   function etichettaFoto(b, f) {
-    if (f.cat) return f.cat + (f.warn ? ' (qualità bassa: ' + f.warn + ')' : '');
+    if (f.cat) return nomeCat(b, f.cat) + (f.warn ? ' (qualità bassa: ' + f.warn + ')' : '');
     if (!f.sol) return 'Generale';
     var i = b.sol.map(function (s) { return s.id; }).indexOf(f.sol);
     return 'Soluzione ' + (i + 1) + (b.sol[i] && b.sol[i].pos ? ' - ' + b.sol[i].pos : '');
@@ -810,7 +967,10 @@
   function fotoOrdinate(b) {
     var out = [];
     FOTO_OBB.forEach(function (o) { b.foto.forEach(function (f) { if (f.cat === o.k) out.push(f); }); });
-    b.sol.forEach(function (s) { b.foto.forEach(function (f) { if (f.sol === s.id) out.push(f); }); });
+    b.sol.forEach(function (s) {
+      b.foto.forEach(function (f) { if (f.cat === chiaveRoe(s)) out.push(f); });
+      b.foto.forEach(function (f) { if (f.sol === s.id) out.push(f); });
+    });
     b.foto.forEach(function (f) { if (!f.sol && !f.cat) out.push(f); });
     return out;
   }
@@ -820,21 +980,28 @@
     var rilevati = [];
     campi.forEach(function (cf) { if (risposte[cf.k] !== undefined) rilevati.push([cf.label, risposte[cf.k]]); });
     var sezioni = [{ titolo: 'Dati sopralluogo', righe: dati }];
+    var linkC = function (c) { return c.lat.toFixed(6) + ', ' + c.lon.toFixed(6) + ' (±' + c.acc + ' m) https://www.google.com/maps?q=' + c.lat.toFixed(6) + ',' + c.lon.toFixed(6); };
+    var rigaF = function (o, key) {
+      var n = b.foto.filter(function (f) { return f.cat === key; }), basse = n.filter(function (f) { return f.warn; }).length;
+      return n.length ? n.length + (basse ? ' (di cui ' + basse + ' di qualità bassa)' : '') : (o.np && (b.np || {})[key] ? 'non presente (dichiarato dal tecnico)' : 'MANCANTE');
+    };
     if (b.esito === 'Da rimodulare') sezioni.push({ titolo: 'Da rimodulare', righe: [['Motivazione', String(b.motivo || '').trim()], ['Foto al civico', String(b.foto.length)]] });
     if (b.esito === 'Completato') {
-      sezioni.push({ titolo: 'Foto obbligatorie', righe: FOTO_OBB.map(function (o) {
-        var n = b.foto.filter(function (f) { return f.cat === o.k; }), basse = n.filter(function (f) { return f.warn; }).length;
-        return [o.k, n.length ? n.length + (basse ? ' (di cui ' + basse + ' di qualità bassa)' : '') : (o.np ? 'non presente (dichiarato dal tecnico)' : 'MANCANTE')];
-      }) });
-      FOTO_OBB.forEach(function (o) {
-        var c = b.coord && b.coord[o.k];
-        if (o.coord && c) sezioni[sezioni.length - 1].righe.push(['Coordinate ' + (o.k === 'ROE' ? 'ROE' : 'civico'), c.lat.toFixed(6) + ', ' + c.lon.toFixed(6) + ' (±' + c.acc + ' m) https://www.google.com/maps?q=' + c.lat.toFixed(6) + ',' + c.lon.toFixed(6)]);
-      });
+      var civ = [['Foto civico', rigaF(FOTO_OBB[0], 'Civico')]];
+      if (b.coord && b.coord.Civico) civ.push(['Coordinate civico', linkC(b.coord.Civico)]);
+      sezioni.push({ titolo: 'Civico', righe: civ });
+      sezioni.push({ titolo: 'Targhetta amministratore', righe: [['Foto', rigaF(FOTO_OBB[1], FOTO_OBB[1].k)]] });
     }
+    if (t.info && t.info.length) sezioni.push({ titolo: 'Informazioni dal cliente', righe: t.info.map(function (x) { return [x.l, x.v]; }) });
     if (rilevati.length) sezioni.push({ titolo: 'Verifiche e risposte', righe: rilevati });
     b.sol.forEach(function (s, i) {
       var nf = b.foto.filter(function (f) { return f.sol === s.id; }).length;
-      var righe = [['Posizione', s.pos], ['ROE', s.roe], ['CNO', s.cno], ['Esito fattibilità', s.fea], ['Scavo', s.scavo], ['Intervento', s.int], ['Note', s.note]].filter(function (r) { return String(r[1] || '').trim(); });
+      var kr = chiaveRoe(s), cr = b.coord && b.coord[kr];
+      var righe = [['Tipologia', s.tipo], ['Posizione', s.pos], ['ROE', s.roe], ['ROE diverso da quello indicato da NIO', s.roeDiv], ['CNO', s.cno], ['Esito fattibilità', s.fea], ['Scavo previsto', s.scavoPrev], ['Dettaglio scavo', s.scavo], ['Scavo in proprietà privata', s.scavoPP], ['Tratte IRU', s.iru], ['Cestello', s.cestello], ['Scala alta', s.scala], ['Posa Multifibra', s.multi], ['Permesso dei vicini', s.vicini], ['Lavori a carico del cliente', s.lavCli], ['Descrizione', s.int], ['Altro', s.note]].filter(function (r) { return String(r[1] || '').trim(); });
+      if (b.esito === 'Completato') {
+        righe.push(['Foto ROE', rigaF(OBB_ROE, kr)]);
+        if (cr) righe.push(['Coordinate ROE', linkC(cr)]);
+      }
       if (nf) righe.push(['Foto', String(nf)]);
       if (righe.length) sezioni.push({ titolo: 'Soluzione ' + (i + 1), righe: righe });
     });
@@ -867,27 +1034,31 @@
   }
 
   function concludi() {
-    var t = S.stop, b = S.bozza, campi = campiCfg(), c = cfg();
+    var t = S.stop, b = S.bozza, campi = campiPrima(), c = cfg();
     var mancanti = [];
     if (b.esito === 'Completato') {
       campi.forEach(function (cf) { if (cf.obb && campoVisibile(cf) && !String(b.risposte[cf.k] === undefined ? '' : b.risposte[cf.k]).trim()) mancanti.push(cf.label); });
-      var compilate = b.sol.filter(function (s) { return s.pos || s.fea || s.roe || s.cno; });
+      var compilate = b.sol.filter(solCompilata);
       if (compilate.length < c.minSol) mancanti.push('Almeno ' + c.minSol + ' soluzioni (ne hai compilate ' + compilate.length + ')');
       b.sol.forEach(function (s, i) {
-        if (!(s.pos || s.fea || s.roe || s.cno)) return;
-        if (!s.pos) mancanti.push('Soluzione ' + (i + 1) + ': posizione');
-        if (!s.fea) mancanti.push('Soluzione ' + (i + 1) + ': esito fattibilità');
+        if (!solCompilata(s)) return;
+        var n = 'Soluzione ' + (i + 1) + ': ', kr = chiaveRoe(s);
+        if (!s.tipo) mancanti.push(n + 'tipologia della soluzione');
+        if (!s.pos) mancanti.push(n + 'posizione');
+        if (!s.roeDiv) mancanti.push(n + 'il ROE è diverso da quello indicato da NIO? (Sì/No)');
+        var senzaRoe = (b.np || {})[kr] && !b.foto.some(function (f) { return f.cat === kr; });
+        if (!b.foto.some(function (f) { return f.cat === kr; }) && !(b.np || {})[kr]) mancanti.push(n + 'foto del ROE (oppure spunta "ROE non presente")');
+        if (!senzaRoe && !(b.coord && b.coord[kr])) mancanti.push(n + 'coordinate del ROE (premi Rileva)');
+        if (!s.fea) mancanti.push(n + 'esito fattibilità');
+        [['scavoPrev', 'è previsto uno scavo?'], ['iru', 'tratte IRU?'], ['cestello', 'cestello?'], ['scala', 'scala alta?'], ['multi', 'posa del Multifibra?'], ['vicini', 'permesso dei vicini?'], ['lavCli', 'lavori a carico del cliente?']].forEach(function (q) { if (!s[q[0]]) mancanti.push(n + q[1]); });
+        if (!s.scavoPP) mancanti.push(n + 'è previsto scavo in proprietà privata?');
+        if (!String(s.int || '').trim()) mancanti.push(n + 'descrizione della soluzione');
+        if (s.tipo !== 'Rinuncia Cliente' && b.foto.filter(function (f) { return f.sol === s.id; }).length < c.minFotoSol) mancanti.push(n + 'almeno ' + c.minFotoSol + ' foto della soluzione');
       });
-    }
-    if (b.esito === 'Completato') {
       FOTO_OBB.forEach(function (o) {
         if (!b.foto.some(function (f) { return f.cat === o.k; }) && !(o.np && (b.np || {})[o.k])) mancanti.push('Foto: ' + o.titolo.toLowerCase() + (o.np ? ' (oppure spunta "' + o.np + '")' : ''));
-      });
-    }
-    if (b.esito === 'Completato') {
-      FOTO_OBB.forEach(function (o) {
         var senza = o.np && (b.np || {})[o.k] && !b.foto.some(function (f) { return f.cat === o.k; });
-        if (o.coord && !senza && !(b.coord && b.coord[o.k])) mancanti.push('Coordinate ' + (o.k === 'ROE' ? 'del ROE' : 'del civico') + ' (premi Rileva)');
+        if (o.coord && !senza && !(b.coord && b.coord[o.k])) mancanti.push('Coordinate del civico (premi Rileva)');
       });
     }
     if (ppVisibile()) {
@@ -906,14 +1077,19 @@
     var rimodulo = b.esito === 'Da rimodulare';
     if (rimodulo) { b.sol = []; }
     var risposte = {}; if (!rimodulo) campi.forEach(function (cf) { if (campoVisibile(cf) && b.risposte[cf.k] !== undefined && b.risposte[cf.k] !== '') risposte[cf.k] = b.risposte[cf.k]; });
-    var soluzioni = b.sol.filter(function (s) { return s.pos || s.fea || s.roe || s.cno; });
-    b.sol = soluzioni;                      // numerazione definitiva senza schede vuote
+    var soluzioni = b.sol.filter(solCompilata);
+    b.sol = soluzioni;
+    if (!rimodulo) {                                                  // valori per il registro, ricavati dalle soluzioni
+      var tipi = []; soluzioni.forEach(function (s) { if (s.tipo && tipi.indexOf(s.tipo) < 0) tipi.push(s.tipo); });
+      if (tipi.length) risposte.tipo_intervento = tipi.join(' / ');
+      sincScavi(); if (b.risposte.scavi_pp) risposte.scavi_pp = b.risposte.scavi_pp;
+    }                      // numerazione definitiva senza schede vuote
     var adesso = new Date(), modello = costruisciModello(t, b, campi, risposte, adesso), ord = fotoOrdinate(b);
     var testo = modelloATesto(modello, b.foto.length), nomeBase = soloAscii(t.olo) + '_' + soloAscii(t.comune);
     var fotoMeta = {}; b.foto.forEach(function (f) { fotoMeta[f.n] = etichettaFoto(b, f); });
-    var sintesi = rimodulo ? 'RIMODULO: ' + String(b.motivo || '').trim() : soluzioni.map(function (s, i) { return (i + 1) + ') ' + [s.pos, s.fea].filter(Boolean).join(' – '); }).join('; ');
+    var sintesi = rimodulo ? 'RIMODULO: ' + String(b.motivo || '').trim() : soluzioni.map(function (s, i) { return (i + 1) + ') ' + [s.tipo, s.pos, s.fea].filter(Boolean).join(' – '); }).join('; ');
     if (!rimodulo && b.coord) {
-      var cs = ['ROE', 'Civico'].filter(function (k) { return b.coord[k]; }).map(function (k) { return k + ' ' + b.coord[k].lat.toFixed(6) + ',' + b.coord[k].lon.toFixed(6); }).join('; ');
+      var cs = (b.coord.Civico ? ['Civico ' + b.coord.Civico.lat.toFixed(6) + ',' + b.coord.Civico.lon.toFixed(6)] : []).concat(soluzioni.map(function (s, i) { var c = b.coord[chiaveRoe(s)]; return c ? 'ROE sol. ' + (i + 1) + ' ' + c.lat.toFixed(6) + ',' + c.lon.toFixed(6) : ''; }).filter(Boolean)).join('; ');
       if (cs) sintesi = (sintesi ? sintesi + ' | ' : '') + 'Coordinate: ' + cs;
     }
     if (!rimodulo && risposte.civico_diverso === 'Sì' && risposte.civico_reale) sintesi = 'Civico corretto: ' + risposte.civico_reale + (sintesi ? ' | ' + sintesi : '');
