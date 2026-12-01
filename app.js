@@ -21,6 +21,7 @@
   }
   function tastiChiama(raw, classe) {
     var n = numeriTel(raw);
+    if (!n.length) return '<span class="btn sec flex off" title="Nel registro non c\'è un numero valido">📵 Nessun telefono</span>';
     return n.map(function (num, i) {
       return '<a class="' + classe + '" href="tel:' + esc(num) + '">📞 Chiama' + (n.length > 1 ? ' ' + (i + 1) + ' · ' + esc(num.slice(-4)) : '') + '</a>';
     }).join('');
@@ -255,7 +256,8 @@
     (function () { var k = 'rds_posap_' + t.id + '_' + isoData(new Date()); if (!localStorage.getItem(k)) { try { localStorage.setItem(k, '1'); } catch (e) { /* ignora */ } registraPos('Apertura tappa', t); } })();
     if (!S.ppAgg) { S.ppAgg = true; api('ppTesti').then(function (j) { if (j.testi) Dich.salvaTesti(j.testi); }).catch(function () { /* usa i testi già presenti */ }); }
     dbGet('bozze', id).then(function (b) {
-      S.bozza = b || { id: id, esito: 'Completato', risposte: {}, sol: [], foto: [] };
+      S.bozza = b || { id: id, esito: 'Completato', risposte: {}, sol: [], foto: [], video: [] };
+      if (!S.bozza.video) S.bozza.video = [];
       S.bozza.sol = S.bozza.sol || [];
       if (!stopChiusa(t)) { while (S.bozza.sol.length < cfg().minSol) nuovaSol(); }
       sincScavi();
@@ -707,7 +709,10 @@
         '<label class="etic">Altro</label><textarea data-s="' + id + '" data-f="note">' + esc(s.note) + '</textarea>' +
         '<div class="box-foto">' + htmlFoto(String(id), 'Foto della soluzione <span class="obb">*</span>', chiusa) +
         '<div class="muto">Almeno ' + c.minFotoSol + ' foto della soluzione (percorso, punti di posa, criticità).</div>' +
-        '<div class="cnt-foto ' + (nf >= c.minFotoSol ? 'ok' : '') + '"><b>' + nf + ' foto caricate (minimo ' + c.minFotoSol + ')</b></div></div>') + '</div>';
+        '<div class="cnt-foto ' + (nf >= c.minFotoSol ? 'ok' : '') + '"><b>' + nf + ' foto caricate (minimo ' + c.minFotoSol + ')</b></div></div>' +
+        '<div class="box-foto"><label class="etic">Video della soluzione <span class="muto">(facoltativo)</span></label>' +
+        (chiusa ? '' : '<div class="azioni"><button type="button" class="btn flex" data-video-new="' + id + '">🎥 Gira video</button><button type="button" class="btn sec flex" data-video-gal="' + id + '">🖼 Galleria</button></div>') +
+        '<div data-vgrid="' + id + '"></div><div class="muto">Meglio brevi: 30-60 secondi mostrando percorso e punti di posa. Il video parte quando c\'è rete; i video lunghi possono richiedere qualche minuto.</div></div>') + '</div>';
   }
   /* foto obbligatorie del sopralluogo completato: ognuna ha il suo riquadro, un esempio e la sola fotocamera (niente galleria) */
   var OBB_ROE = { k: 'ROE', titolo: 'Foto del ROE', ese: 'esempi/roe', regola: 'Inquadra tutto il ROE (ripartitore ottico di edificio), aperto e con l\'etichetta visibile, in modo che si capisca dove si trova.', np: 'ROE non presente', coord: true };
@@ -784,7 +789,7 @@
       '<div class="contenuto">' +
       '<div class="card"><div class="titolo">' + esc(t.indirizzo) + '</div><div class="muto">' + esc(t.comune) + ' (' + esc(t.prov) + ')</div>' +
       (t.cliente ? '<div style="margin-top:6px">👤 ' + esc(t.cliente) + '</div>' : '') +
-      (t.tel ? '<div class="azioni" style="margin-top:6px">' + numeriTel(t.tel).map(function (n) { return '<a class="btn sec" href="tel:' + esc(n) + '">📞 ' + esc(n) + '</a>'; }).join('') + '</div>' : '') +
+      (t.tel || t.telOriginale ? '<div class="azioni" style="margin-top:6px">' + (numeriTel(t.tel).length ? '' : '<span class="muto">📵 Nessun numero valido nel registro' + (t.telOriginale ? ': "' + esc(t.telOriginale) + '"' : '') + '</span>') + numeriTel(t.tel).map(function (n) { return '<a class="btn sec" href="tel:' + esc(n) + '">📞 ' + esc(n) + '</a>'; }).join('') + '</div>' : '') +
       (t.noteUfficio ? '<div class="muto" style="margin-top:6px">📝 ' + esc(t.noteUfficio) + '</div>' : '') + htmlInfo(t) + '</div>' +
       (chiusa ? '<div class="info">Questo sopralluogo risulta già chiuso (' + esc(t.inviata || t.stato) + '). Puoi guardarlo, ma l\'invio è bloccato.</div>' : '') +
       '<label class="etic">Esito del sopralluogo</label><div class="seg" id="esito">' +
@@ -856,6 +861,7 @@
         b.sol = b.sol.filter(function (z) { return z.id !== id; });
         b.foto = b.foto.filter(function (f) { return f.sol !== id && f.cat !== 'ROE#' + id; });
         if (b.coord) delete b.coord['ROE#' + id]; if (b.np) delete b.np['ROE#' + id];
+        b.video = (b.video || []).filter(function (v) { return v.sol !== id; });
         sincScavi(); dbPut('bozze', b); mostraScheda();
       };
     });
@@ -864,6 +870,45 @@
     app.querySelectorAll('[data-galleria]').forEach(function (x) { x.onclick = function () { S.target = x.dataset.galleria; $('#fgal').click(); }; });
     $('#fcam').onchange = $('#fgal').onchange = function (e) { aggiungiFoto(Array.prototype.slice.call(e.target.files), S.target); e.target.value = ''; };
     $('#invia').onclick = concludi;
+  }
+
+  /* ---------- video della soluzione ---------- */
+  var VIDEO_MAX = 250 * 1024 * 1024, VIDEO_CHUNK = 1024 * 1024;
+  function estVideo(f) {
+    var m = String(f.type || '').toLowerCase(), n = String(f.name || '').toLowerCase().match(/\.(mp4|mov|m4v|webm|3gp)$/);
+    if (m.indexOf('quicktime') >= 0) return 'mov'; if (m.indexOf('webm') >= 0) return 'webm'; if (m.indexOf('3gpp') >= 0) return '3gp';
+    if (m.indexOf('mp4') >= 0) return 'mp4'; return n ? n[1] : 'mp4';
+  }
+  function mbTxt(b) { return (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + ' MB'; }
+  function sceltaVideo(sol, galleria) {
+    var inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'video/*'; if (!galleria) inp.setAttribute('capture', 'environment');
+    inp.onchange = function () {
+      var f = inp.files && inp.files[0]; if (!f) return;
+      if (f.size > VIDEO_MAX) { alert('Il video pesa ' + mbTxt(f.size) + ': troppo grande (massimo ' + mbTxt(VIDEO_MAX) + ').\nGira un video più breve (30-60 secondi bastano) o riduci la qualità della fotocamera.'); return; }
+      var n = S.bozza.video.reduce(function (m, x) { return Math.max(m, x.n); }, 0) + 1;
+      S.bozza.video.push({ n: n, blob: f, mime: f.type || 'video/mp4', ext: estVideo(f), sol: sol, dim: f.size });
+      dbPut('bozze', S.bozza).then(function () { disegnaGriglie(); toast('Video aggiunto (' + mbTxt(f.size) + ')'); });
+    };
+    inp.click();
+  }
+  function disegnaVideo() {
+    app.querySelectorAll('[data-vgrid]').forEach(function (g) {
+      var id = +g.dataset.vgrid, html = '';
+      S.bozza.video.forEach(function (v) {
+        if (v.sol !== id) return;
+        var u = URL.createObjectURL(v.blob); S.urls.push(u);
+        html += '<div class="vid"><video src="' + u + '" controls preload="metadata" playsinline></video><div class="riga"><div class="muto" style="flex:1">' + mbTxt(v.dim || v.blob.size) + ' · ' + esc(v.ext) + '</div>' +
+          (stopChiusa(S.stop) ? '' : '<button class="btn-icona sm" data-delvid="' + v.n + '" aria-label="Elimina video">🗑</button>') + '</div></div>';
+      });
+      g.innerHTML = html;
+      g.querySelectorAll('[data-delvid]').forEach(function (x) { x.onclick = function () {
+        if (!confirm('Eliminare il video?')) return;
+        S.bozza.video = S.bozza.video.filter(function (v) { return v.n !== +x.dataset.delvid; });
+        dbPut('bozze', S.bozza).then(disegnaGriglie);
+      }; });
+    });
+    app.querySelectorAll('[data-video-new]').forEach(function (x) { x.onclick = function () { sceltaVideo(+x.dataset.videoNew, false); }; });
+    app.querySelectorAll('[data-video-gal]').forEach(function (x) { x.onclick = function () { sceltaVideo(+x.dataset.videoGal, true); }; });
   }
 
   function disegnaGriglie() {
@@ -882,6 +927,7 @@
         x.onclick = function () { if (confirm('Eliminare questa foto?')) { S.bozza.foto.splice(+x.dataset.del, 1); dbPut('bozze', S.bozza); mostraScheda(); } };
       });
     });
+    disegnaVideo();
   }
 
   /* controllo di qualità sulla foto: nitidezza (varianza del laplaciano) e luminosità media */
@@ -998,6 +1044,8 @@
       var nf = b.foto.filter(function (f) { return f.sol === s.id; }).length;
       var kr = chiaveRoe(s), cr = b.coord && b.coord[kr];
       var righe = [['Tipologia', s.tipo], ['Posizione', s.pos], ['ROE', s.roe], ['ROE diverso da quello indicato da NIO', s.roeDiv], ['CNO', s.cno], ['Esito fattibilità', s.fea], ['Scavo previsto', s.scavoPrev], ['Dettaglio scavo', s.scavo], ['Scavo in proprietà privata', s.scavoPP], ['Tratte IRU', s.iru], ['Cestello', s.cestello], ['Scala alta', s.scala], ['Posa Multifibra', s.multi], ['Permesso dei vicini', s.vicini], ['Lavori a carico del cliente', s.lavCli], ['Descrizione', s.int], ['Altro', s.note]].filter(function (r) { return String(r[1] || '').trim(); });
+      var nVid = (b.video || []).filter(function (v) { return v.sol === s.id; }).length;
+      if (nVid) righe.push(['Video', String(nVid)]);
       if (b.esito === 'Completato') {
         righe.push(['Foto ROE', rigaF(OBB_ROE, kr)]);
         if (cr) righe.push(['Coordinate ROE', linkC(cr)]);
@@ -1084,6 +1132,9 @@
       if (tipi.length) risposte.tipo_intervento = tipi.join(' / ');
       sincScavi(); if (b.risposte.scavi_pp) risposte.scavi_pp = b.risposte.scavi_pp;
     }                      // numerazione definitiva senza schede vuote
+    var idSol = soluzioni.map(function (z) { return z.id; });
+    var videoFinali = rimodulo ? [] : (b.video || []).filter(function (v) { return idSol.indexOf(v.sol) >= 0; }), videoMeta = {};
+    videoFinali.forEach(function (v) { videoMeta[v.n] = 'Soluzione ' + (idSol.indexOf(v.sol) + 1); });
     var adesso = new Date(), modello = costruisciModello(t, b, campi, risposte, adesso), ord = fotoOrdinate(b);
     var testo = modelloATesto(modello, b.foto.length), nomeBase = soloAscii(t.olo) + '_' + soloAscii(t.comune);
     var fotoMeta = {}; b.foto.forEach(function (f) { fotoMeta[f.n] = etichettaFoto(b, f); });
@@ -1105,6 +1156,7 @@
         note: rimodulo ? String(b.motivo || '').trim() : (risposte.note || ''), motivo: rimodulo ? String(b.motivo || '').trim() : '', soluzioni: soluzioni, testo: testo, sintesi: sintesi, fotoMeta: fotoMeta,
         pdf: r.pdf, pdfCaricato: false,
         foto: b.foto.map(function (f) { return { n: f.n, orig: f.orig, ann: f.ann, w: f.w, h: f.h, caricata: { orig: false, ann: false } }; }),
+        video: videoFinali.map(function (v) { return { n: v.n, blob: v.blob, mime: v.mime, ext: v.ext, sol: v.sol, inviati: 0, fatto: false }; }), videoMeta: videoMeta,
         creato: new Date().toISOString(), tentativi: 0, errore: ''
       };
       var esito = { codice: codice, id: t.id, titolo: (t.olo || '') + ' · ' + t.comune, nomeBase: nomeBase, testo: testo, pdf: r.pdf, zip: b.foto.length ? r.zip : null, creato: item.creato };
@@ -1179,6 +1231,25 @@
     }).then(function () { if (!S.stop && S.sess && $('#agg')) mostraGiro(); });
   }
 
+  /* il video viaggia a pezzi da 1 MB e riprende da dove si è fermato (anche se cade la rete o si chiude l'app) */
+  function caricaVideo(item, v) {
+    var tot = v.blob.size; v.inviati = v.inviati || 0;
+    if (v.fatto || !tot) return Promise.resolve();
+    function passo() {
+      if (v.inviati >= tot) { v.fatto = true; return dbPut('coda', item); }
+      var fine = Math.min(v.inviati + VIDEO_CHUNK, tot);
+      return blobToB64(v.blob.slice(v.inviati, fine)).then(function (b64) {
+        return api('video', { codice: item.codice, n: v.n, start: v.inviati, total: tot, mime: v.mime, ext: v.ext, dati: b64 });
+      }).then(function (r) {
+        v.inviati = (r && typeof r.ricevuti === 'number') ? r.ricevuti : fine;            // il server dice a che punto è: si riparte da lì
+        S.progVideo = 'Video ' + Math.round(100 * v.inviati / tot) + '%';
+        var el = document.getElementById('progvid'); if (el) el.textContent = S.progVideo;
+        return dbPut('coda', item).then(passo);
+      });
+    }
+    return passo();
+  }
+
   function inviaItem(item) {
     var passi = [];
     item.foto.forEach(function (f) {
@@ -1204,8 +1275,10 @@
         }).then(function () { s.f.caricata[s.tipo] = true; return dbPut('coda', item); });
       });
     }, Promise.resolve()); }).then(function () {
+      return (item.video || []).reduce(function (p, v) { return p.then(function () { return caricaVideo(item, v); }); }, Promise.resolve());
+    }).then(function () {
       return api('chiudi', { codice: item.codice, id: item.id, esito: item.esito, risposte: item.risposte, note: item.note, nFoto: item.foto.length,
-        testo: item.testo, soluzioni: item.soluzioni, sintesi: item.sintesi, fotoMeta: item.fotoMeta, motivo: item.motivo || '' });
+        testo: item.testo, soluzioni: item.soluzioni, sintesi: item.sintesi, fotoMeta: item.fotoMeta, motivo: item.motivo || '', nVideo: (item.video || []).length, videoMeta: item.videoMeta || {} });
     }).then(function () {
       return dbDel('coda', item.codice).then(function () {
         if (S.giro) S.giro.tappe.forEach(function (t) { if (t.id === item.id) t.inviata = item.esito; });
