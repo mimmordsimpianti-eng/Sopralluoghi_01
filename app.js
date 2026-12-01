@@ -167,10 +167,10 @@
     if (oggiOk && gg.inizio) html += htmlGiornata();
     if (oggiOk && !gg.inizio) html += htmlGiornata();                       // prima si timbra l'entrata, poi compare il giro
     else if (!g) html += '<div class="vuoto">Caricamento…</div>';
-    else if (!tappe.length) html += '<div class="vuoto">Nessun sopralluogo in programma per questo giorno.</div>';
+    else if (!tappe.length) html += '<div class="vuoto">Nessun sopralluogo in programma per ' + esc(etichettaData(S.data)) + '.<br><span class="muto">Se l\'ufficio ti ha confermato il giro, premi ⟳ in alto o cambia giorno con ◀ ▶. Controlla anche di aver fatto l\'accesso con la tua email.</span></div>';
     else if (ext()) html += htmlEsterno(tappe);
     else {
-      html += '<div class="info"><b>' + fatte + ' fatti su ' + tappe.length + '</b></div>';
+      html += '<div class="info"><b>' + fatte + ' fatti su ' + tappe.length + '</b><span id="aggora" class="muto" style="float:right">' + (S.agg ? 'Aggiornato alle ' + oraTxt(S.agg) : '') + '</span></div>';
       var nav = urlNavigaGiro(tappe);
       if (nav) html += '<a class="btn grande sec" style="margin-bottom:10px" target="_blank" rel="noopener" href="' + nav + '">🧭 Naviga le tappe rimaste</a>';
       var ordinate = tappe.map(function (t, i) { return { t: t, i: i, c: stopChiusa(t) ? 1 : 0 }; })
@@ -211,7 +211,7 @@
     return aggiornaCoda().then(function () {
       if (!navigator.onLine) { S.offline = true; S.giro = cache || { tappe: [], campi: leggiCampiCache() }; if (!cache) S.errore = 'Sei offline e questo giorno non è stato ancora scaricato.'; mostraGiro(); return; }
       return api('giro', { data: S.data }).then(function (g) {
-        S.offline = false; S.giro = g; localStorage.setItem(chiaveGiro(S.data), JSON.stringify(g)); localStorage.setItem('rds_campi', JSON.stringify(g.campi || [])); if (g.cfg) localStorage.setItem('rds_cfg', JSON.stringify(g.cfg));
+        S.offline = false; S.giro = g; S.agg = new Date(); localStorage.setItem(chiaveGiro(S.data), JSON.stringify(g)); localStorage.setItem('rds_campi', JSON.stringify(g.campi || [])); if (g.cfg) localStorage.setItem('rds_cfg', JSON.stringify(g.cfg));
         mostraGiro(); sincronizza(); sincTimbratura();
       }).catch(function (e) {
         if (e.auth) { esci(); return; }
@@ -221,6 +221,22 @@
       });
     });
   }
+  /* Aggiornamento silenzioso: se l'ufficio conferma il giro quando l'app è già aperta, il tecnico lo vede da solo (ogni 3 minuti e ogni volta che torna sull'app) */
+  function aggiornaGiroSilenzioso() {
+    if (!S.sess || S.stop || !navigator.onLine || document.hidden || !configurata() || S.aggInCorso) return;
+    S.aggInCorso = true;
+    api('giro', { data: S.data }).then(function (g) {
+      var firma = function (x) { return JSON.stringify((x && x.tappe || []).map(function (t) { return [t.id, t.stato, t.ordine, t.tel, t.presa && t.presa.da]; })); };
+      var cambiato = firma(g) !== firma(S.giro);
+      S.agg = new Date(); S.offline = false;
+      if (cambiato) {
+        S.giro = g; try { localStorage.setItem(chiaveGiro(S.data), JSON.stringify(g)); } catch (e) { /* ignora */ }
+        if (!S.stop && $('#agg')) { mostraGiro(); toast('Giro aggiornato'); }
+      } else if (!S.stop && $('#agg')) { var el = $('#aggora'); if (el) el.textContent = 'Aggiornato alle ' + oraTxt(S.agg); }
+    }).catch(function (e) { if (e && e.auth) esci(); }).then(function () { S.aggInCorso = false; });
+  }
+  function oraTxt(d) { return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  setInterval(aggiornaGiroSilenzioso, 180000);
   function leggiCampiCache() { try { return JSON.parse(localStorage.getItem('rds_campi')) || []; } catch (e) { return []; } }
 
   /* ---------- scheda ---------- */
@@ -242,7 +258,7 @@
     }
     return l;
   }
-  function solCompilata(s) { return !!(s.tipo || s.pos || s.fea || s.roe || s.cno || s.scavoPP || s.roeDiv || s.scavoPrev || s.int); }
+  function solCompilata(s) { return !!(s.tipo || s.iruDi || s.pos || s.fea || s.roe || s.cno || s.scavoPP || s.roeDiv || s.scavoPrev || s.int); }
   function effPP(s) { return s.scavoPP || ''; }
   function sincScavi() {            // "scavi in proprietà privata" della scheda = Sì se almeno una soluzione lo prevede
     var b = S.bozza, att = b.sol.filter(solCompilata);
@@ -259,14 +275,14 @@
       S.bozza = b || { id: id, esito: 'Completato', risposte: {}, sol: [], foto: [], video: [] };
       if (!S.bozza.video) S.bozza.video = [];
       S.bozza.sol = S.bozza.sol || [];
-      if (!stopChiusa(t)) { while (S.bozza.sol.length < cfg().minSol) nuovaSol(); }
+      if (!stopChiusa(t)) { while (S.bozza.sol.length < minSolEff(S.bozza)) nuovaSol(); }
       sincScavi();
       mostraScheda();
     });
   }
   function nuovaSol() {
     var n = S.bozza.sol.reduce(function (m, x) { return Math.max(m, x.id); }, 0) + 1;
-    S.bozza.sol.push({ id: n, tipo: '', pos: '', roe: '', roeDiv: '', cno: '', fea: '', scavoPrev: '', scavo: '', scavoPP: '', iru: '', cestello: '', scala: '', multi: '', vicini: '', lavCli: '', int: '', note: '' });
+    S.bozza.sol.push({ id: n, tipo: '', pos: '', roe: '', roeDiv: '', cno: '', fea: '', scavoPrev: '', scavo: '', scavoPP: '', iru: '', iruDi: '', cestello: '', scala: '', multi: '', vicini: '', lavCli: '', int: '', note: '' });
   }
   var salvaBozzaDebounced = (function () { var tm; return function () { clearTimeout(tm); tm = setTimeout(function () { if (S.bozza) dbPut('bozze', S.bozza); }, 400); }; })();
 
@@ -677,12 +693,15 @@
 
   function htmlSel(opz, v) { return '<option value="">— scegli —</option>' + opz.map(function (o) { return '<option' + (v === o ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join(''); }
 
+  function minSolEff(b) { return b.noSol2 ? 1 : cfg().minSol; }
+  function conIRU(s) { return s.tipo === 'IRU' || s.tipo === 'Scavo + IRU'; }
   function solPP_(b) { return b.sol.filter(function (z) { return z.scavoPP === 'Sì'; })[0] || null; }   // la dichiarazione del cliente si apre sotto la prima soluzione con scavo in proprietà privata
   function htmlSol(s, i, chiusa) {
     var c = cfg(), id = s.id, b = S.bozza, nf = b.foto.filter(function (f) { return f.sol === id; }).length;
     return '<div class="card sol" data-sol="' + id + '"><div class="riga"><div class="titolo" style="flex:1">Soluzione ' + (i + 1) + '</div>' +
       (chiusa ? '' : '<button class="btn-icona sm" data-delsol="' + id + '" aria-label="Elimina soluzione">🗑</button>') + '</div>' +
-      '<div class="sez-sol"><label class="etic">Tipologia della soluzione <span class="obb">*</span></label>' + segSol(id, 'tipo', s.tipo, chiusa, c.tipologie) + '</div>' +
+      '<div class="sez-sol"><label class="etic">Tipologia della soluzione <span class="obb">*</span></label>' + segSol(id, 'tipo', s.tipo, chiusa, c.tipologie) +
+      (conIRU(s) ? '<div class="dom"><label class="etic">IRU su rete di… <span class="obb">*</span></label>' + segSol(id, 'iruDi', s.iruDi, chiusa, ['TIM', 'ENEL', 'TIM + ENEL']) + '</div>' : '') + '</div>' +
       sezSol(1, 'Posizione e ROE',
         '<label class="etic">Posizione <span class="obb">*</span></label><select data-s="' + id + '" data-f="pos">' + htmlSel(c.posizioni, s.pos) + '</select>' +
         '<div class="due"><div><label class="etic">ROE</label><input type="text" data-s="' + id + '" data-f="roe" value="' + esc(s.roe) + '"></div>' +
@@ -799,7 +818,8 @@
       '<div id="campi">' + htmlCampiConCivico(campi, b, chiusa) + '</div>' +
       (solPP_(b) ? '' : '<div id="blocco-pp" class="nascosto"></div>') + htmlFotoObb(b, chiusa) +
       '<div id="blocco-sol"><h2 class="sez">Soluzioni</h2>' + b.sol.map(function (s, i) { return htmlSol(s, i, chiusa); }).join('') +
-      (chiusa ? '' : '<button class="btn sec grande" id="addsol">＋ Aggiungi soluzione</button>') + '</div>' +
+      (chiusa || !(cfg().minSol > 1) ? '' : '<label class="chk"><input type="checkbox" id="nosol2"' + (b.noSol2 ? ' checked' : '') + '> Seconda soluzione non presente</label>') +
+      (chiusa || b.noSol2 ? '' : '<button class="btn sec grande" id="addsol">＋ Aggiungi soluzione</button>') + '</div>' +
       '<h2 class="sez" id="tit-foto">Foto generali</h2>' + htmlFoto('gen', 'Foto del sopralluogo', chiusa) +
       '<input type="file" id="fcam" accept="image/*" capture="environment" class="nascosto"><input type="file" id="fgal" accept="image/*" multiple class="nascosto">' +
       '<div id="errscheda"></div></div>' +
@@ -854,17 +874,27 @@
         salvaBozzaDebounced();
       };
     });
+    function rimuoviSol(id) {
+      b.sol = b.sol.filter(function (z) { return z.id !== id; });
+      b.foto = b.foto.filter(function (f) { return f.sol !== id && f.cat !== 'ROE#' + id; });
+      if (b.coord) delete b.coord['ROE#' + id]; if (b.np) delete b.np['ROE#' + id];
+      b.video = (b.video || []).filter(function (v) { return v.sol !== id; });
+    }
     app.querySelectorAll('[data-delsol]').forEach(function (x) {
       x.onclick = function () {
         if (!confirm('Eliminare questa soluzione e le sue foto?')) return;
-        var id = +x.dataset.delsol;
-        b.sol = b.sol.filter(function (z) { return z.id !== id; });
-        b.foto = b.foto.filter(function (f) { return f.sol !== id && f.cat !== 'ROE#' + id; });
-        if (b.coord) delete b.coord['ROE#' + id]; if (b.np) delete b.np['ROE#' + id];
-        b.video = (b.video || []).filter(function (v) { return v.sol !== id; });
+        rimuoviSol(+x.dataset.delsol);
         sincScavi(); dbPut('bozze', b); mostraScheda();
       };
     });
+    if ($('#nosol2')) $('#nosol2').onchange = function () {
+      if (this.checked) {
+        var extra = b.sol.slice(1);
+        if (extra.some(function (z) { return solCompilata(z) || b.foto.some(function (f) { return f.sol === z.id || f.cat === chiaveRoe(z); }); }) && !confirm('La seconda soluzione è già compilata: la elimino?')) { this.checked = false; return; }
+        extra.forEach(function (z) { rimuoviSol(z.id); }); b.noSol2 = true;
+      } else { b.noSol2 = false; while (b.sol.length < cfg().minSol) nuovaSol(); }
+      sincScavi(); dbPut('bozze', b); mostraScheda();
+    };
     if ($('#addsol')) $('#addsol').onclick = function () { nuovaSol(); dbPut('bozze', b); mostraScheda(); };
     app.querySelectorAll('[data-scatta]').forEach(function (x) { x.onclick = function () { S.target = x.dataset.scatta; $('#fcam').click(); }; });
     app.querySelectorAll('[data-galleria]').forEach(function (x) { x.onclick = function () { S.target = x.dataset.galleria; $('#fgal').click(); }; });
@@ -971,6 +1001,16 @@
     });
   }
 
+  /* Copia di ogni foto scattata nel telefono. Un sito web non può scrivere nel rullino di nascosto: su Android la foto viene scaricata da sola
+     (finisce in Download e compare in Galleria); su iPhone non è possibile in automatico, si usa il pulsante "Salva foto nel rullino" a fine scheda. */
+  var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  function salvaNelTelefono(blob, nome) {
+    if (IOS || localStorage.getItem('rds_salvafoto') === '0') return;
+    try {
+      var a = document.createElement('a'), u = URL.createObjectURL(blob); a.href = u; a.download = 'RDS_' + nome + '.jpg'; a.style.display = 'none';
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 20000);
+    } catch (e) { /* non bloccare mai la compilazione */ }
+  }
   function aggiungiFoto(files, target) {
     if (!files.length) return;
     var cat = (target && String(target).indexOf('cat:') === 0) ? String(target).slice(4) : null;
@@ -988,6 +1028,7 @@
           }
           var n = S.bozza.foto.reduce(function (m, x) { return Math.max(m, x.n); }, 0) + 1;
           S.bozza.foto.push({ n: n, orig: r.blob, ann: null, w: r.w, h: r.h, forme: [], sol: sol, cat: cat, warn: warn });
+          salvaNelTelefono(r.blob, (t ? soloAscii(t.olo || t.id) : 'RDS') + '_' + soloAscii(cat ? nomeCat(S.bozza, cat) : (sol ? 'sol' + sol : 'foto')) + '_' + n);
         });
       });
     }, Promise.resolve()).then(function () { return dbPut('bozze', S.bozza); }).then(mostraScheda).catch(function () { toast('Foto non leggibile'); });
@@ -1022,7 +1063,7 @@
   }
   function costruisciModello(t, b, campi, risposte, adesso) {
     var dati = [['OLO', t.olo], ['Società', t.soc], ['Cliente', t.cliente], ['Indirizzo', t.indirizzo + ', ' + t.comune + (t.prov ? ' (' + t.prov + ')' : '')],
-      ['Tecnico', S.sess.nome], ['Data e ora', dataOra(adesso)], ['Esito', b.esito]].filter(function (r) { return r[1]; });
+      ['Tecnico', S.sess.nome], ['Data e ora', dataOra(adesso)], ['Esito', b.esito], ['Seconda soluzione', b.noSol2 && b.esito === 'Completato' ? 'non presente' : ''], ['Foto modificate', b.fotoNonMod && b.esito === 'Completato' ? 'nessuna (confermato dal tecnico)' : '']].filter(function (r) { return r[1]; });
     var rilevati = [];
     campi.forEach(function (cf) { if (risposte[cf.k] !== undefined) rilevati.push([cf.label, risposte[cf.k]]); });
     var sezioni = [{ titolo: 'Dati sopralluogo', righe: dati }];
@@ -1043,7 +1084,7 @@
     b.sol.forEach(function (s, i) {
       var nf = b.foto.filter(function (f) { return f.sol === s.id; }).length;
       var kr = chiaveRoe(s), cr = b.coord && b.coord[kr];
-      var righe = [['Tipologia', s.tipo], ['Posizione', s.pos], ['ROE', s.roe], ['ROE diverso da quello indicato da NIO', s.roeDiv], ['CNO', s.cno], ['Esito fattibilità', s.fea], ['Scavo previsto', s.scavoPrev], ['Dettaglio scavo', s.scavo], ['Scavo in proprietà privata', s.scavoPP], ['Tratte IRU', s.iru], ['Cestello', s.cestello], ['Scala alta', s.scala], ['Posa Multifibra', s.multi], ['Permesso dei vicini', s.vicini], ['Lavori a carico del cliente', s.lavCli], ['Descrizione', s.int], ['Altro', s.note]].filter(function (r) { return String(r[1] || '').trim(); });
+      var righe = [['Tipologia', s.tipo, true], ['Gestore IRU', conIRU(s) ? s.iruDi : ''], ['Posizione', s.pos], ['ROE', s.roe], ['ROE diverso da quello indicato da NIO', s.roeDiv], ['CNO', s.cno], ['Esito fattibilità', s.fea], ['Scavo previsto', s.scavoPrev], ['Dettaglio scavo', s.scavo], ['Scavo in proprietà privata', s.scavoPP], ['Tratte IRU', s.iru], ['Cestello', s.cestello], ['Scala alta', s.scala], ['Posa Multifibra', s.multi], ['Permesso dei vicini', s.vicini], ['Lavori a carico del cliente', s.lavCli], ['Descrizione', s.int], ['Altro', s.note]].filter(function (r) { return String(r[1] || '').trim(); });
       var nVid = (b.video || []).filter(function (v) { return v.sol === s.id; }).length;
       if (nVid) righe.push(['Video', String(nVid)]);
       if (b.esito === 'Completato') {
@@ -1081,43 +1122,94 @@
     return prova('logo.png').catch(function () { return prova('logo.jpg'); }).catch(function () { return null; });
   }
 
+  /* Cerca e mette in evidenza il riquadro da compilare */
+  function trovaBox(sel) {
+    var el = null; try { el = app.querySelector(sel); } catch (e) { el = null; }
+    if (!el) return null;
+    if (el.matches('[data-campo],[id^="blocco"]')) return el;
+    if (el.matches('input,select,textarea')) return el.closest('[data-campo]') || el;
+    return el.closest('.dom') || el.closest('.coord') || el.closest('.box-foto') || el.closest('.card') || el;
+  }
+  function vaiA(sel) {
+    var box = trovaBox(sel); if (!box) return;
+    app.querySelectorAll('.manca').forEach(function (x) { x.classList.remove('manca'); });
+    box.classList.add('manca');
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    var campo = box.querySelector('input:not([type=checkbox]),select,textarea'); if (campo && !/^(hidden|button)$/.test(campo.type)) { try { campo.focus({ preventScroll: true }); } catch (e) { /* ok */ } }
+    clearTimeout(S.tmManca); S.tmManca = setTimeout(function () { app.querySelectorAll('.manca').forEach(function (x) { x.classList.remove('manca'); }); }, 9000);
+  }
+  /* Dialogo con due scelte (restituisce 0 o 1) */
+  function dialogo2(titolo, testo, sì, no) {
+    return new Promise(function (res) {
+      var ov = document.createElement('div'); ov.className = 'dlg-ov';
+      ov.innerHTML = '<div class="dlg"><div class="dlg-t">' + esc(titolo) + '</div><div class="muto" style="margin:6px 0 14px">' + esc(testo) + '</div><button class="btn grande" id="dlg-si">' + esc(sì) + '</button><div style="height:8px"></div><button class="btn sec grande" id="dlg-no">' + esc(no) + '</button></div>';
+      document.body.appendChild(ov);
+      ov.querySelector('#dlg-si').onclick = function () { ov.remove(); res(0); };
+      ov.querySelector('#dlg-no').onclick = function () { ov.remove(); res(1); };
+    });
+  }
+
   function concludi() {
     var t = S.stop, b = S.bozza, campi = campiPrima(), c = cfg();
-    var mancanti = [];
+    var mancanti = [], bersagli = [];
+    function man(txt, sel) { mancanti.push(txt); bersagli.push(sel || ''); }
+    var cid = function (id, f) { return '[data-sol="' + id + '"] [data-s="' + id + '"][data-f="' + f + '"]'; };
+    var sid = function (id, f) { return '[data-sol="' + id + '"] button[data-ss="' + id + '"][data-sf="' + f + '"]'; };
     if (b.esito === 'Completato') {
-      campi.forEach(function (cf) { if (cf.obb && campoVisibile(cf) && !String(b.risposte[cf.k] === undefined ? '' : b.risposte[cf.k]).trim()) mancanti.push(cf.label); });
+      campi.forEach(function (cf) { if (cf.obb && campoVisibile(cf) && !String(b.risposte[cf.k] === undefined ? '' : b.risposte[cf.k]).trim()) man(cf.label, '[data-campo="' + cf.k + '"]'); });
       var compilate = b.sol.filter(solCompilata);
-      if (compilate.length < c.minSol) mancanti.push('Almeno ' + c.minSol + ' soluzioni (ne hai compilate ' + compilate.length + ')');
+      if (compilate.length < minSolEff(b)) man('Almeno ' + minSolEff(b) + (minSolEff(b) === 1 ? ' soluzione' : ' soluzioni') + ' (ne hai compilate ' + compilate.length + ')' + (minSolEff(b) > 1 ? ' — oppure spunta "Seconda soluzione non presente"' : ''), '#blocco-sol');
       b.sol.forEach(function (s, i) {
         if (!solCompilata(s)) return;
-        var n = 'Soluzione ' + (i + 1) + ': ', kr = chiaveRoe(s);
-        if (!s.tipo) mancanti.push(n + 'tipologia della soluzione');
-        if (!s.pos) mancanti.push(n + 'posizione');
-        if (!s.roeDiv) mancanti.push(n + 'il ROE è diverso da quello indicato da NIO? (Sì/No)');
-        var senzaRoe = (b.np || {})[kr] && !b.foto.some(function (f) { return f.cat === kr; });
-        if (!b.foto.some(function (f) { return f.cat === kr; }) && !(b.np || {})[kr]) mancanti.push(n + 'foto del ROE (oppure spunta "ROE non presente")');
-        if (!senzaRoe && !(b.coord && b.coord[kr])) mancanti.push(n + 'coordinate del ROE (premi Rileva)');
-        if (!s.fea) mancanti.push(n + 'esito fattibilità');
-        [['scavoPrev', 'è previsto uno scavo?'], ['iru', 'tratte IRU?'], ['cestello', 'cestello?'], ['scala', 'scala alta?'], ['multi', 'posa del Multifibra?'], ['vicini', 'permesso dei vicini?'], ['lavCli', 'lavori a carico del cliente?']].forEach(function (q) { if (!s[q[0]]) mancanti.push(n + q[1]); });
-        if (!s.scavoPP) mancanti.push(n + 'è previsto scavo in proprietà privata?');
-        if (!String(s.int || '').trim()) mancanti.push(n + 'descrizione della soluzione');
-        if (s.tipo !== 'Rinuncia Cliente' && b.foto.filter(function (f) { return f.sol === s.id; }).length < c.minFotoSol) mancanti.push(n + 'almeno ' + c.minFotoSol + ' foto della soluzione');
+        var n = 'Soluzione ' + (i + 1) + ': ', kr = chiaveRoe(s), id = s.id;
+        if (!s.tipo) man(n + 'tipologia della soluzione', sid(id, 'tipo'));
+        if (conIRU(s) && !s.iruDi) man(n + 'IRU su rete TIM / ENEL / TIM + ENEL', sid(id, 'iruDi'));
+        if (!s.pos) man(n + 'posizione', cid(id, 'pos'));
+        if (!s.roeDiv) man(n + 'il ROE è diverso da quello indicato da NIO? (Sì/No)', sid(id, 'roeDiv'));
+        var haFotoRoe = b.foto.some(function (f) { return f.cat === kr; }), np = (b.np || {})[kr];
+        if (!haFotoRoe && !np) man(n + 'foto del ROE (oppure spunta "ROE non presente")', '[data-sol="' + id + '"] [data-grid="cat:' + kr + '"]');
+        if (!(np && !haFotoRoe) && !(b.coord && b.coord[kr])) man(n + 'coordinate del ROE (premi Rileva)', '[data-sol="' + id + '"] [data-coord="' + kr + '"]');
+        if (!s.fea) man(n + 'esito fattibilità', cid(id, 'fea'));
+        [['scavoPrev', 'è previsto uno scavo?'], ['iru', 'tratte IRU?'], ['scavoPP', 'è previsto scavo in proprietà privata?'], ['cestello', 'cestello?'], ['scala', 'scala alta?'], ['multi', 'posa del Multifibra?'], ['vicini', 'permesso dei vicini?'], ['lavCli', 'lavori a carico del cliente?']].forEach(function (q) { if (!s[q[0]]) man(n + q[1], sid(id, q[0])); });
+        if (!String(s.int || '').trim()) man(n + 'descrizione della soluzione', cid(id, 'int'));
+        if (s.tipo !== 'Rinuncia Cliente' && b.foto.filter(function (f) { return f.sol === s.id; }).length < c.minFotoSol) man(n + 'almeno ' + c.minFotoSol + ' foto della soluzione', '[data-sol="' + id + '"] .box-foto');
       });
       FOTO_OBB.forEach(function (o) {
-        if (!b.foto.some(function (f) { return f.cat === o.k; }) && !(o.np && (b.np || {})[o.k])) mancanti.push('Foto: ' + o.titolo.toLowerCase() + (o.np ? ' (oppure spunta "' + o.np + '")' : ''));
+        var blocco = o.k === 'Civico' ? '#blocco-civico' : '#blocco-obb';
+        if (!b.foto.some(function (f) { return f.cat === o.k; }) && !(o.np && (b.np || {})[o.k])) man('Foto: ' + o.titolo.toLowerCase() + (o.np ? ' (oppure spunta "' + o.np + '")' : ''), blocco + ' [data-grid="cat:' + o.k + '"]');
         var senza = o.np && (b.np || {})[o.k] && !b.foto.some(function (f) { return f.cat === o.k; });
-        if (o.coord && !senza && !(b.coord && b.coord[o.k])) mancanti.push('Coordinate del civico (premi Rileva)');
+        if (o.coord && !senza && !(b.coord && b.coord[o.k])) man('Coordinate del civico (premi Rileva)', blocco + ' [data-coord="' + o.k + '"]');
       });
     }
     if (ppVisibile()) {
-      if (!b.pp) mancanti.push('Dichiarazione del cliente sugli scavi in proprietà privata (firma, link o solo verbale)');
-      else if (b.pp.modalita === 'A distanza' && b.pp.stato === 'Scaduto') mancanti.push('Il link per il cliente è scaduto: reinvialo o scegli un\'altra modalità');
+      if (!b.pp) man('Dichiarazione del cliente sugli scavi in proprietà privata (firma, link o solo verbale)', '#blocco-pp');
+      else if (b.pp.modalita === 'A distanza' && b.pp.stato === 'Scaduto') man('Il link per il cliente è scaduto: reinvialo o scegli un\'altra modalità', '#blocco-pp');
     }
     if (b.esito === 'Da rimodulare') {
-      if (!String(b.motivo || '').trim()) mancanti.push('Motivo del rimodulo');
-      if (!b.foto.length) mancanti.push('Foto al civico (obbligatoria per rimodulare)');
+      if (!String(b.motivo || '').trim()) man('Motivo del rimodulo', '#motivo-rim');
+      if (!b.foto.length) man('Foto al civico (obbligatoria per rimodulare)', '[data-grid="gen"]');
     }
-    if (mancanti.length) { $('#errscheda').innerHTML = '<div class="errore">Compila:<br>• ' + mancanti.map(esc).join('<br>• ') + '</div>'; window.scrollTo(0, document.body.scrollHeight); return; }
+    if (mancanti.length) {
+      $('#errscheda').innerHTML = '<div class="errore">Da compilare (tocca una voce per andarci):' + mancanti.map(function (m, i) { return '<br>• <a href="#" class="vai" data-vai="' + i + '">' + esc(m) + '</a>'; }).join('') + '</div>';
+      $('#errscheda').querySelectorAll('.vai').forEach(function (a) { a.onclick = function (ev) { ev.preventDefault(); vaiA(bersagli[+a.dataset.vai]); }; });
+      var primo = bersagli.filter(Boolean)[0]; if (primo) vaiA(primo); else window.scrollTo(0, document.body.scrollHeight);
+      return;
+    }
+    /* nessuna foto modificata: il tecnico deve confermarlo */
+    if (b.esito === 'Completato' && b.foto.length && !b.foto.some(function (f) { return f.ann; })) {
+      dialogo2('Non ci sono foto modificate. È corretto?', 'Se vuoi segnare qualcosa sulle foto (frecce, cerchi, testo), toccale per modificarle.', 'Sì, è corretto', 'Vai a modificarle').then(function (sc) {
+        if (sc === 0) { b.fotoNonMod = true; concludiOra(t, b, campi, c); return; }
+        b.fotoNonMod = false;
+        var g = app.querySelector('[data-sol] .foto-griglia img') || app.querySelector('.foto-griglia img');
+        if (g) { var bx = g.closest('.box-foto') || g.closest('.card') || g; bx.classList.add('manca'); bx.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(function () { bx.classList.remove('manca'); }, 9000); }
+        toast('Tocca una foto per modificarla');
+      });
+      return;
+    }
+    concludiOra(t, b, campi, c);
+  }
+
+  function concludiOra(t, b, campi, c) {
     registraPos('Chiusura tappa', S.stop);
     if (!confirm('Concludere il sopralluogo come “' + b.esito + '”?\nLa scheda viene salvata su Drive e potrai inviarla su WhatsApp.')) return;
 
@@ -1159,7 +1251,8 @@
         video: videoFinali.map(function (v) { return { n: v.n, blob: v.blob, mime: v.mime, ext: v.ext, sol: v.sol, inviati: 0, fatto: false }; }), videoMeta: videoMeta,
         creato: new Date().toISOString(), tentativi: 0, errore: ''
       };
-      var esito = { codice: codice, id: t.id, titolo: (t.olo || '') + ' · ' + t.comune, nomeBase: nomeBase, testo: testo, pdf: r.pdf, zip: b.foto.length ? r.zip : null, creato: item.creato };
+      var fotoTel = ord.map(function (f, i) { return { nome: 'RDS_' + nomeBase + '_' + ('0' + (i + 1)).slice(-2) + '.jpg', blob: f.ann || f.orig }; });
+      var esito = { fotoTel: fotoTel, codice: codice, id: t.id, titolo: (t.olo || '') + ' · ' + t.comune, nomeBase: nomeBase, testo: testo, pdf: r.pdf, zip: b.foto.length ? r.zip : null, creato: item.creato };
       return dbPut('coda', item).then(function () { return dbPut('esiti', esito); }).then(function () { return dbDel('bozze', t.id); }).then(function () {
         S.inCoda[t.id] = true; S.esiti[t.id] = esito; S.bozza = null;
         return potaEsiti();
@@ -1185,6 +1278,7 @@
       '<div class="info" id="statoDrive">Controllo salvataggio su Drive…</div>' +
       '<button class="btn verde grande" id="wa">💬 Invia su WhatsApp (scheda PDF + testo)</button>' +
       (e.zip ? '<div style="height:8px"></div><button class="btn sec grande" id="waz">🖼 Invia su WhatsApp le foto (zip)</button>' : '') +
+      (e.fotoTel && e.fotoTel.length ? '<div style="height:8px"></div><button class="btn sec grande" id="rullino">💾 Salva le foto nel rullino</button>' : '') +
       '<div class="azioni"><button class="btn sec flex" id="copia">📋 Copia testo</button><button class="btn sec flex" id="scarica">⬇ Salva PDF</button></div>' +
       '<div style="height:12px"></div><button class="btn grande" id="giro">← Torna al giro</button></div>';
     function stato() {
@@ -1206,6 +1300,12 @@
       window.open('https://wa.me/?text=' + encodeURIComponent(e.testo), '_blank');
       toast('Allega il file scaricato nella chat');
     }
+    if ($('#rullino')) $('#rullino').onclick = function () {
+      var fl = e.fotoTel.map(function (f) { return new File([f.blob], f.nome, { type: 'image/jpeg' }); });
+      if (navigator.canShare && navigator.canShare({ files: fl })) { navigator.share({ files: fl }).catch(function () { /* annullato */ }); return; }
+      fl.forEach(function (f) { var a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); });
+      toast('Foto scaricate nel telefono');
+    };
     $('#wa').onclick = function () { condividi([file(e.pdf, 'Scheda_' + e.nomeBase + '.pdf', 'application/pdf')]); };
     if ($('#waz')) $('#waz').onclick = function () { condividi([file(e.zip, 'Foto_' + e.nomeBase + '.zip', 'application/zip')]); };
     $('#copia').onclick = function () { (navigator.clipboard ? navigator.clipboard.writeText(e.testo) : Promise.reject()).then(function () { toast('Testo copiato'); }, function () { toast('Copia non riuscita'); }); };
@@ -1299,9 +1399,9 @@
     caricaGiro();
   }
 
-  window.addEventListener('online', function () { S.offline = false; sincronizza(); });
+  window.addEventListener('online', function () { S.offline = false; sincronizza(); aggiornaGiroSilenzioso(); });
   window.addEventListener('offline', function () { S.offline = true; });
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) sincronizza(); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { sincronizza(); aggiornaGiroSilenzioso(); } });
 
   if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
     navigator.serviceWorker.register('sw.js').catch(function () { /* l'app funziona anche senza */ });

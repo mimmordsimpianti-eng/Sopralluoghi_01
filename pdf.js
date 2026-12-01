@@ -74,17 +74,24 @@ var PdfScheda = (function () {
       (m.sezioni || []).forEach(function (s) {
         serve(40);
         if (s.titolo) {
-          cs.push('0.92 0.93 0.94 rg ' + num(M - 6) + ' ' + num(y - 7) + ' ' + num(W - 2 * M + 12) + ' 21 re f');
-          cs.push(TEAL + ' rg ' + num(M - 6) + ' ' + num(y - 7) + ' 4 21 re f');
-          t(M + 4, y, s.titolo.toUpperCase(), 11, true, GRIGIO);
-          y -= 24;
+          var evid = /^soluzione\b/i.test(s.titolo);                           // "Soluzione N": barra piena e titolo grande in grassetto
+          if (evid) {
+            cs.push(TEAL + ' rg ' + num(M - 6) + ' ' + num(y - 9) + ' ' + num(W - 2 * M + 12) + ' 26 re f');
+            t(M + 4, y - 1, s.titolo.toUpperCase(), 14, true, '1 1 1');
+            y -= 30;
+          } else {
+            cs.push('0.92 0.93 0.94 rg ' + num(M - 6) + ' ' + num(y - 7) + ' ' + num(W - 2 * M + 12) + ' 21 re f');
+            cs.push(TEAL + ' rg ' + num(M - 6) + ' ' + num(y - 7) + ' 4 21 re f');
+            t(M + 4, y, s.titolo.toUpperCase(), 11, true, GRIGIO);
+            y -= 24;
+          }
         }
         (s.righe || []).forEach(function (r) {
-          var vl = righe(r[1], 10, false, W - M - 175), el = righe(r[0], 9, true, 125);
+          var vl = righe(r[1], 10, !!r[2], W - M - 175), el = righe(r[0], 9, true, 125);
           var n = Math.max(vl.length, el.length);
           serve(n * 13 + 3);
           el.forEach(function (l, i) { t(M, y - i * 13, l, 9, true, GRIGIO); });
-          vl.forEach(function (l, i) { t(M + 135, y - i * 13, l, 10, false); });
+          vl.forEach(function (l, i) { t(M + 135, y - i * 13, l, 10, !!r[2]); });
           y -= n * 13 + 3;
         });
         if (s.testo) {
