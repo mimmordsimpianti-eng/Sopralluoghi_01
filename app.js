@@ -136,6 +136,7 @@
     return '<div class="info" style="margin-top:8px"><b>ℹ Informazioni dal cliente</b>' + t.info.map(function (x) { return '<div>' + esc(x.l) + ': <b>' + esc(x.v) + '</b></div>'; }).join('') + '</div>';
   }
   function stopChiusa(t) {
+    if (S.bozza && S.bozza.modifica && S.bozza.id === t.id) return false;       // scheda chiusa riaperta in modifica
     return !!(t.inviata || t.stato === 'Completato' || t.stato === 'Annullato' || S.inCoda[t.id]);
   }
 
@@ -280,6 +281,16 @@
       mostraScheda();
     });
   }
+  function puoModificare(t) { var e = S.esiti[t.id]; return !!(e && e.bozza && !S.inCoda[t.id] && !(S.bozza && S.bozza.modifica)); }
+  function modificaChiusa() {
+    var t = S.stop, e = S.esiti[t.id]; if (!e || !e.bozza) return;
+    dialogo2('Modificare la scheda?', 'La scheda è già stata inviata. Se la modifichi, l\'ufficio riceverà una nuova scheda segnata come MODIFICATA e la precedente risulterà sostituita.', 'Sì, modifica', 'Annulla').then(function (r) {
+      if (r !== 0) return;
+      var z = e.bozza, b = { id: t.id, esito: z.esito, risposte: z.risposte || {}, sol: z.sol || [], foto: z.foto || [], video: [], coord: z.coord || {}, np: z.np || {}, pp: z.pp || null, noSol2: !!z.noSol2, fotoNonMod: !!z.fotoNonMod, motivo: z.motivo || '',
+        modifica: { rev: (e.rev || 0) + 1, precedente: e.creato, codicePrec: e.codice } };
+      S.bozza = b; dbPut('bozze', b).then(function () { sincScavi(); mostraScheda(); });
+    });
+  }
   function nuovaSol() {
     var n = S.bozza.sol.reduce(function (m, x) { return Math.max(m, x.id); }, 0) + 1;
     S.bozza.sol.push({ id: n, tipo: '', pos: '', roe: '', roeDiv: '', cno: '', fea: '', scavoPrev: '', scavo: '', scavoPP: '', iru: '', iruDi: '', cestello: '', scala: '', multi: '', vicini: '', lavCli: '', int: '', note: '' });
@@ -334,9 +345,9 @@
       posSalva(posCoda().filter(function (x) { return !fatti[x.id]; }));
     }).catch(function () { /* riprova al prossimo invio */ }).then(function () { S.posInvio = false; });
   }
-  function registraPos(ev, t) {
+  function registraPos(ev, t, ts) {
     if (ext()) return;
-    var e = { id: uuid(), ev: ev, sopr: t ? t.id : '', ts: new Date().toISOString() };
+    var e = { id: uuid(), ev: ev, sopr: t ? t.id : '', ts: ts || new Date().toISOString() };
     Dich.gps().then(function (g) { if (g) { e.lat = g.lat; e.lon = g.lon; e.acc = g.acc; } }).catch(function () { /* senza posizione */ })
       .then(function () { var c = posCoda(); c.push(e); posSalva(c); return inviaPos(); });
   }
@@ -370,9 +381,15 @@
     var g = giornata(); if (!g.inizio || g.fine) return;
     var aperte = S.giro ? S.giro.tappe.filter(function (t) { return !stopChiusa(t); }).length : 0;
     var msg = aperte ? 'Hai ancora ' + aperte + (aperte === 1 ? ' scheda' : ' schede') + ' non chiusa/e. Timbrare comunque l\'uscita?' : 'Timbrare l\'uscita e concludere la giornata?';
-    if (!confirm(msg)) return;
-    trkCampiona(); g.fine = new Date().toISOString(); salvaGiornata(g);
-    registraPos('Fine giornata'); trkFerma(); setTimeout(inviaTraccia, 1500); mostraGiro(); toast('Uscita timbrata. A domani!');
+    dialogo2('Timbrare l\'uscita?', msg, 'Sì, timbra uscita', 'Annulla').then(function (r) {
+      if (r !== 0) return;
+      var g2 = giornata(); if (!g2.inizio || g2.fine) return;
+      try { trkCampiona(); } catch (e) { /* ignora */ }
+      g2.fine = new Date().toISOString(); salvaGiornata(g2);
+      try { registraPos('Fine giornata'); } catch (e) { /* ignora */ }
+      try { trkFerma(); } catch (e) { /* ignora */ }
+      setTimeout(inviaTraccia, 1500); mostraGiro(); toast('Uscita timbrata. A domani!');
+    });
   }
 
   /* ---- tracciamento GPS tra entrata e uscita: un punto ogni pochi minuti, solo con l'app aperta ---- */
@@ -418,7 +435,17 @@
       var g = giornata();
       if (j.oggi && j.oggi.inizio && !g.inizio) { g.inizio = j.oggi.inizio; if (j.oggi.fine) g.fine = j.oggi.fine; salvaGiornata(g); }
       else if (j.oggi && j.oggi.fine && !g.fine) { g.fine = j.oggi.fine; salvaGiornata(g); }
+      // uscita timbrata nell'app ma mai arrivata al server: si rimanda con l'ora vera
+      if (g.inizio && g.fine && j.oggi && j.oggi.inizio && !j.oggi.fine && !S.reinvioFine) { S.reinvioFine = true; registraPos('Fine giornata', null, g.fine); }
       var ap = j.aperta || null;
+      if (ap) {
+        var gl = null; try { gl = JSON.parse(localStorage.getItem('rds_gg_' + ap.data)); } catch (e) { gl = null; }
+        if (gl && gl.fine && !S.recuperoAp) {
+          S.recuperoAp = true; var d = new Date(gl.fine);
+          api('timbraCorreggi', { data: ap.data, ora: pad(d.getHours()) + ':' + pad(d.getMinutes()), motivo: 'Uscita timbrata nell\'app, recuperata automaticamente' })
+            .then(function () { S.aperta = null; if (!S.stop && $('#agg')) mostraGiro(); }).catch(function () { /* resta la richiesta manuale */ });
+        }
+      }
       if (JSON.stringify(ap) !== JSON.stringify(S.aperta)) { S.aperta = ap; if (!S.stop && $('#agg')) mostraGiro(); }
       else if (j.oggi && !S.stop && $('#agg') && ((j.oggi.inizio && !g.inizio) || false)) mostraGiro();
     }).catch(function (e) {
@@ -436,8 +463,8 @@
     var ora = ($('#ap-ora').value || '').trim(), motivo = ($('#ap-motivo').value || '').trim();
     if (!/^\d{2}:\d{2}$/.test(ora)) { toast('Indica l\'ora di uscita'); return; }
     if (!motivo) { toast('Scrivi il motivo'); return; }
-    api('timbraCorreggi', { data: S.aperta.data, ora: ora, motivo: motivo }).then(function () { S.aperta = null; toast('Inviato all\'ufficio'); mostraGiro(); })
-      .catch(function (e) { toast('Non inviato: ' + e.message); });
+    api('timbraCorreggi', { data: S.aperta.data, ora: ora, motivo: motivo }).then(function () { S.aperta = null; S.recuperoAp = true; toast('Inviato all\'ufficio'); mostraGiro(); })
+      .catch(function (e) { toast('Non inviato: ' + e.message); var m = $('#ap-motivo'); if (m && m.parentNode) { var x = document.createElement('div'); x.className = 'errore'; x.textContent = 'Non inviato: ' + e.message; m.parentNode.appendChild(x); } });
   }
 
   /* ---------- impresa esterna (es. AGS): vede tutti i propri OLO e si studia il giro da sola ---------- */
@@ -768,7 +795,7 @@
     var et = o.k === 'ROE' ? 'del ROE' : 'del civico';
     return '<div class="card"><div class="riga" style="align-items:flex-start"><img class="ese" src="' + o.ese + '.jpg" onerror="this.onerror=null;this.src=\'' + o.ese + '.svg\'" alt="esempio"><div style="flex:1"><b>' + esc(o.titolo) + '</b>' +
       (o.np ? '' : ' <span class="obb">*</span>') + '<div class="muto">' + esc(o.regola) + '</div></div></div>' +
-      (chiusa ? '' : '<div class="azioni"><button type="button" class="btn flex" data-scatta="cat:' + esc(key) + '">📷 Scatta</button></div>') +
+      (chiusa ? '' : '<div class="azioni"><button type="button" class="btn flex" data-scatta="cat:' + esc(key) + '">📷 Scatta</button><button type="button" class="btn sec flex" data-galleria="cat:' + esc(key) + '">🖼 Galleria</button></div>') +
       '<div class="foto-griglia" data-grid="cat:' + esc(key) + '"></div>' +
       (o.coord ? '<div class="coord" data-coord="' + esc(key) + '" style="margin-top:8px"><label class="etic">Coordinate ' + et + (o.np ? '' : ' <span class="obb">*</span>') + '</label>' +
         '<div class="riga"><div id="co-' + esc(key) + '" class="muto" style="flex:1">' + testoCoord(b.coord && b.coord[key]) + '</div>' + (chiusa ? '' : '<button type="button" class="btn sec" data-rileva="' + esc(key) + '">📍 Rileva</button>') + '</div></div>' : '') +
@@ -810,7 +837,8 @@
       (t.cliente ? '<div style="margin-top:6px">👤 ' + esc(t.cliente) + '</div>' : '') +
       (t.tel || t.telOriginale ? '<div class="azioni" style="margin-top:6px">' + (numeriTel(t.tel).length ? '' : '<span class="muto">📵 Nessun numero valido nel registro' + (t.telOriginale ? ': "' + esc(t.telOriginale) + '"' : '') + '</span>') + numeriTel(t.tel).map(function (n) { return '<a class="btn sec" href="tel:' + esc(n) + '">📞 ' + esc(n) + '</a>'; }).join('') + '</div>' : '') +
       (t.noteUfficio ? '<div class="muto" style="margin-top:6px">📝 ' + esc(t.noteUfficio) + '</div>' : '') + htmlInfo(t) + '</div>' +
-      (chiusa ? '<div class="info">Questo sopralluogo risulta già chiuso (' + esc(t.inviata || t.stato) + '). Puoi guardarlo, ma l\'invio è bloccato.</div>' : '') +
+      (b.modifica ? '<div class="info" style="border-left:4px solid var(--arancio)"><b>✏️ Stai modificando una scheda già inviata</b><div>All\'invio l\'ufficio riceve la scheda segnata come “MODIFICATA (rev. ' + b.modifica.rev + ')” e la precedente viene marcata come sostituita. I video già inviati restano nella cartella precedente.</div></div>' : '') +
+      (chiusa ? '<div class="info">Questo sopralluogo risulta già chiuso (' + esc(t.inviata || t.stato) + '). Puoi guardarlo' + (puoModificare(t) ? '.</div><button type="button" class="btn grande" id="modifica-chiusa">✏️ Modifica scheda</button>' : ', ma l\'invio è bloccato.</div>') : '') +
       '<label class="etic">Esito del sopralluogo</label><div class="seg" id="esito">' +
       ['Completato', 'Da rimodulare', 'Annullato'].map(function (o) { return '<button type="button" data-esito="' + o + '" class="' + (b.esito === o ? 'on' : '') + '">' + o + '</button>'; }).join('') + '</div>' +
       '<div id="blocco-rim" class="nascosto"><div class="info" style="border-left:4px solid var(--arancio)"><b>DA RIMODULARE</b><br>Scrivi il motivo e scatta una foto che dimostri che sei presente al civico: senza foto non puoi chiudere. Il sopralluogo torna in “Da fare” per l\'ufficio (la SLA continua a salire).</div>' +
@@ -900,6 +928,7 @@
     app.querySelectorAll('[data-galleria]').forEach(function (x) { x.onclick = function () { S.target = x.dataset.galleria; $('#fgal').click(); }; });
     $('#fcam').onchange = $('#fgal').onchange = function (e) { aggiungiFoto(Array.prototype.slice.call(e.target.files), S.target); e.target.value = ''; };
     $('#invia').onclick = concludi;
+    if ($('#modifica-chiusa')) $('#modifica-chiusa').onclick = modificaChiusa;
   }
 
   /* ---------- video della soluzione ---------- */
@@ -976,20 +1005,90 @@
     var problema = lum < 45 ? 'è troppo scura' : lum > 235 ? 'è troppo chiara' : blur < 35 ? 'è sfocata' : '';
     return { blur: Math.round(blur), lum: Math.round(lum), problema: problema };
   }
-  function timbraFoto(c, testo) {
-    var x = c.getContext('2d'), h = Math.max(22, Math.round(c.height * 0.045));
-    x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(0, c.height - h, c.width, h);
-    x.fillStyle = '#fff'; x.font = 'bold ' + Math.round(h * 0.6) + 'px sans-serif'; x.textBaseline = 'middle';
-    x.fillText(testo, 8, c.height - h / 2, c.width - 16);
+  /* ---- bollo stile "GPS Map Camera": mini-mappa, luogo, indirizzo, coordinate, data/ora; più le coordinate nell'EXIF ---- */
+  function tileSat(lat, lon) {
+    var Z = 17, n = Math.pow(2, Z), fx = (lon + 180) / 360 * n, r = lat * Math.PI / 180, fy = (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n;
+    var cx = fx * 256, cy = fy * 256, S2 = 256, x0 = cx - S2 / 2, y0 = cy - S2 / 2, cv = document.createElement('canvas'); cv.width = cv.height = S2;
+    var x = cv.getContext('2d'), job = [];
+    for (var tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + S2 - 1) / 256); tx++) for (var ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + S2 - 1) / 256); ty++) (function (tx, ty) {
+      job.push(new Promise(function (res) {
+        var im = new Image(); im.crossOrigin = 'anonymous'; var tm = setTimeout(function () { res(); }, 3000);
+        im.onload = function () { clearTimeout(tm); try { x.drawImage(im, tx * 256 - x0, ty * 256 - y0); } catch (e) { /* ignora */ } res(); };
+        im.onerror = function () { clearTimeout(tm); res(); };
+        im.src = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + Z + '/' + ty + '/' + tx;
+      }));
+    })(tx, ty);
+    return Promise.all(job).then(function () { return cv; });
+  }
+  function gmtTesto(d) { var o = -d.getTimezoneOffset(), sg = o >= 0 ? '+' : '-'; o = Math.abs(o); return 'GMT ' + sg + pad(Math.floor(o / 60)) + ':' + pad(o % 60); }
+  function dataLunga(d) {
+    var gs = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'], h = d.getHours(), h12 = h % 12 || 12;
+    return gs[d.getDay()] + ', ' + pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + pad(h12) + ':' + pad(d.getMinutes()) + ' ' + (h < 12 ? 'AM' : 'PM') + ' ' + gmtTesto(d);
+  }
+  function timbraFoto(c, info) {
+    var x = c.getContext('2d'), W = c.width, H = c.height, u = Math.max(10, Math.round(Math.min(W, H) / 30)), pd = Math.round(u * 0.45), M = Math.round(u * 5.6);
+    var px = pd * 2 + M, pw = W - px - pd, py = H - pd - M;
+    x.fillStyle = 'rgba(0,0,0,.5)'; x.fillRect(px, py, pw, M);
+    // mini-mappa
+    x.save(); x.beginPath(); x.rect(pd, py, M, M); x.clip();
+    x.fillStyle = '#2f4a3a'; x.fillRect(pd, py, M, M);
+    if (info.tile) x.drawImage(info.tile, 0, 0, 256, 256, pd, py, M, M);
+    x.restore();
+    x.strokeStyle = '#fff'; x.lineWidth = Math.max(2, u * 0.12); x.strokeRect(pd, py, M, M);
+    if (info.lat != null) {
+      var cx = pd + M / 2, cy = py + M / 2, rr = u * 0.55;
+      x.fillStyle = '#e53935'; x.beginPath(); x.arc(cx, cy - rr * 1.3, rr, Math.PI * 0.82, Math.PI * 0.18, false); x.lineTo(cx, cy + rr * 0.6); x.closePath(); x.fill();
+      x.fillStyle = '#fff'; x.beginPath(); x.arc(cx, cy - rr * 1.3, rr * 0.4, 0, 7); x.fill();
+    }
+    x.fillStyle = '#fff'; x.textBaseline = 'top';
+    var tx = px + u * 0.6, mw = pw - u * 1.2, y = py + u * 0.35;
+    function riga(t, dim, bold) { x.font = (bold ? 'bold ' : '') + Math.round(u * dim) + 'px sans-serif'; x.fillText(t, tx, y, mw); y += u * dim * 1.25; }
+    riga(info.luogo || 'RDS Impianti', 1.05, true);
+    var ind = info.indirizzo || '', parole = ind.split(' '), l1 = '', l2 = '';
+    x.font = Math.round(u * 0.8) + 'px sans-serif';
+    parole.forEach(function (w) { if (!l2 && x.measureText((l1 + ' ' + w).trim()).width <= mw) l1 = (l1 + ' ' + w).trim(); else l2 = (l2 + ' ' + w).trim(); });
+    if (l1) riga(l1, 0.8); if (l2) riga(l2, 0.8);
+    riga(info.lat != null ? 'Lat ' + info.lat.toFixed(6) + '°  Long ' + info.lon.toFixed(6) + '°' : 'Posizione GPS non disponibile', 0.8);
+    riga(dataLunga(info.ts), 0.8);
+    riga('Note : Captured by RDS Impianti', 0.8);
+  }
+  /* EXIF minimo con GPS e data (big endian) inserito subito dopo l'SOI del JPEG */
+  function conExif(blob, lat, lon, ts) {
+    if (lat == null) return Promise.resolve(blob);
+    return blob.arrayBuffer().then(function (buf) {
+      var src = new Uint8Array(buf); if (src[0] !== 0xFF || src[1] !== 0xD8) return blob;
+      function rat(v) { var d = Math.floor(v), m = Math.floor((v - d) * 60), s = Math.round(((v - d) * 60 - m) * 60 * 10000); return [d, 1, m, 1, s, 10000]; }
+      var out = [], w16 = function (v) { out.push((v >> 8) & 255, v & 255); }, w32 = function (v) { out.push((v >>> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255); };
+      var la = Math.abs(lat), lo = Math.abs(lon), dt = ts.getFullYear() + ':' + pad(ts.getMonth() + 1) + ':' + pad(ts.getDate()) + ' ' + pad(ts.getHours()) + ':' + pad(ts.getMinutes()) + ':' + pad(ts.getSeconds()) + '\0';
+      out.push(0x4D, 0x4D); w16(42); w32(8);
+      w16(2); w16(0x0132); w16(2); w32(20); w32(8 + 2 + 24 + 4 + 0);   // DateTimeOriginal (offset calcolato sotto)
+      w16(0x8825); w16(4); w32(1); w32(0);                                // puntatore GPS (da sistemare)
+      w32(0);
+      var dtOff = out.length; for (var i = 0; i < dt.length; i++) out.push(dt.charCodeAt(i));
+      var gpsOff = out.length;
+      w16(4);
+      w16(1); w16(2); w32(2); out.push(lat >= 0 ? 78 : 83, 0, 0, 0);
+      w16(2); w16(5); w32(3); w32(gpsOff + 2 + 48 + 4);
+      w16(3); w16(2); w32(2); out.push(lon >= 0 ? 69 : 87, 0, 0, 0);
+      w16(4); w16(5); w32(3); w32(gpsOff + 2 + 48 + 4 + 24);
+      w32(0);
+      rat(la).forEach(w32); rat(lo).forEach(w32);
+      // sistema gli offset: DateTimeOriginal punta a dtOff, GPS IFD a gpsOff
+      function put32(pos, v) { out[pos] = (v >>> 24) & 255; out[pos + 1] = (v >> 16) & 255; out[pos + 2] = (v >> 8) & 255; out[pos + 3] = v & 255; }
+      put32(8 + 2 + 8, dtOff); put32(8 + 12 + 2 + 8, gpsOff);
+      var hdr = [0x45, 0x78, 0x69, 0x66, 0, 0], len = out.length + hdr.length + 2, app1 = [0xFF, 0xE1, (len >> 8) & 255, len & 255].concat(hdr).concat(out);
+      var r = new Uint8Array(2 + app1.length + src.length - 2); r.set([0xFF, 0xD8], 0); r.set(app1, 2); r.set(src.subarray(2), 2 + app1.length);
+      return new Blob([r], { type: 'image/jpeg' });
+    }).catch(function () { return blob; });
   }
   function comprimi(file, opz) {
     var MAX = 1280, Q = 0.72;
     function dalBitmap(bmp) {
       var s = Math.min(1, MAX / Math.max(bmp.width, bmp.height)), w = Math.round(bmp.width * s), h = Math.round(bmp.height * s);
       var c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(bmp, 0, 0, w, h);
-      var q = opz ? qualitaFoto(c) : null;
-      if (opz && opz.timbro) timbraFoto(c, opz.timbro);
-      return new Promise(function (res) { c.toBlob(function (blob) { res({ blob: blob, w: w, h: h, q: q }); }, 'image/jpeg', Q); });
+      var q = (opz && opz.qualita) ? qualitaFoto(c) : null;
+      if (opz && opz.timbro) { try { timbraFoto(c, opz.timbro); } catch (e) { /* senza bollo piuttosto che perdere la foto */ } }
+      return new Promise(function (res, rej) { c.toBlob(function (blob) { if (!blob) return rej(new Error('blob')); var i = opz && opz.timbro; conExif(blob, i ? i.lat : null, i ? i.lon : null, i ? i.ts : new Date()).then(function (b2) { c.width = c.height = 1; res({ blob: b2, w: w, h: h, q: q }); }); }, 'image/jpeg', Q); });
     }
     if (window.createImageBitmap) {
       return createImageBitmap(file, { imageOrientation: 'from-image' }).catch(function () { return createImageBitmap(file); }).then(dalBitmap);
@@ -1011,27 +1110,41 @@
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 20000);
     } catch (e) { /* non bloccare mai la compilazione */ }
   }
+  var ULT_POS = null;
+  function posFoto() {
+    if (ULT_POS && Date.now() - ULT_POS.t < 90000) return Promise.resolve(ULT_POS.g);
+    return Dich.gps().then(function (g) { if (g) ULT_POS = { t: Date.now(), g: g }; return g || (ULT_POS ? ULT_POS.g : null); }).catch(function () { return null; });
+  }
   function aggiungiFoto(files, target) {
     if (!files.length) return;
     var cat = (target && String(target).indexOf('cat:') === 0) ? String(target).slice(4) : null;
     var sol = (!cat && target && target !== 'gen') ? +target : null;
-    var t = S.stop, ts = new Date(), timbro = cat && t ? (t.olo || t.id) + ' · ' + t.indirizzo + ', ' + t.comune + ' · ' + pad(ts.getDate()) + '/' + pad(ts.getMonth() + 1) + '/' + ts.getFullYear() + ' ' + pad(ts.getHours()) + ':' + pad(ts.getMinutes()) : '';
+    var t = S.stop, bz = S.bozza;
+    if (!bz) { toast('Riapri la scheda e riprova'); return; }
     var dObb = cat && defObb(cat); if (dObb && dObb.coord) rilevaCoord(cat, true);
     toast('Preparo ' + files.length + ' foto…');
-    files.reduce(function (p, f) {
-      return p.then(function () {
-        return comprimi(f, cat ? { timbro: timbro } : null).then(function (r) {
-          var warn = '';
-          if (cat && r.q && r.q.problema) {
-            if (confirm('La foto ' + r.q.problema + '.\n\nOK = la rifaccio\nAnnulla = la tengo (viene segnalata all\'ufficio)')) return;
-            warn = r.q.problema;
-          }
-          var n = S.bozza.foto.reduce(function (m, x) { return Math.max(m, x.n); }, 0) + 1;
-          S.bozza.foto.push({ n: n, orig: r.blob, ann: null, w: r.w, h: r.h, forme: [], sol: sol, cat: cat, warn: warn });
-          salvaNelTelefono(r.blob, (t ? soloAscii(t.olo || t.id) : 'RDS') + '_' + soloAscii(cat ? nomeCat(S.bozza, cat) : (sol ? 'sol' + sol : 'foto')) + '_' + n);
-        });
+    posFoto().then(function (g) {
+      var lat = g ? g.lat : null, lon = g ? g.lon : null;
+      return (g ? tileSat(g.lat, g.lon).catch(function () { return null; }) : Promise.resolve(null)).then(function (tile) {
+        return files.reduce(function (p, f) {
+          return p.then(function () {
+            var ts = new Date(), info = { luogo: t ? (t.comune || '') + (t.olo ? ' · ' + t.olo : '') : 'RDS Impianti', indirizzo: t ? (t.indirizzo || '') + (t.comune ? ', ' + t.comune : '') : '', lat: lat, lon: lon, ts: ts, tile: tile };
+            return comprimi(f, { timbro: info, qualita: !!cat }).then(function (r) {
+              var warn = '', chiedi = Promise.resolve(0);
+              if (cat && r.q && r.q.problema) chiedi = dialogo2('Foto da rifare?', 'La foto ' + r.q.problema + '. Se la tieni, viene segnalata all\'ufficio.', 'La rifaccio', 'La tengo');
+              return chiedi.then(function (ris) {
+                if (cat && r.q && r.q.problema) { if (ris === 0) return; warn = r.q.problema; }
+                var n = bz.foto.reduce(function (m, x) { return Math.max(m, x.n); }, 0) + 1;
+                bz.foto.push({ n: n, orig: r.blob, ann: null, w: r.w, h: r.h, forme: [], sol: sol, cat: cat, warn: warn, lat: lat, lon: lon });
+                return dbPut('bozze', bz).then(function () {
+                  salvaNelTelefono(r.blob, (t ? soloAscii(t.olo || t.id) : 'RDS') + '_' + soloAscii(cat ? nomeCat(bz, cat) : (sol ? 'sol' + sol : 'foto')) + '_' + n);
+                });
+              });
+            });
+          });
+        }, Promise.resolve());
       });
-    }, Promise.resolve()).then(function () { return dbPut('bozze', S.bozza); }).then(mostraScheda).catch(function () { toast('Foto non leggibile'); });
+    }).then(function () { return dbPut('bozze', bz); }).then(function () { if (S.bozza === bz) mostraScheda(); }).catch(function (e) { toast('Foto non elaborata: ' + (e && e.message ? e.message : 'riprova dalla Galleria')); });
   }
 
   function modificaFoto(i) {
@@ -1062,8 +1175,8 @@
     return out;
   }
   function costruisciModello(t, b, campi, risposte, adesso) {
-    var dati = [['OLO', t.olo], ['Società', t.soc], ['Cliente', t.cliente], ['Indirizzo', t.indirizzo + ', ' + t.comune + (t.prov ? ' (' + t.prov + ')' : '')],
-      ['Tecnico', S.sess.nome], ['Data e ora', dataOra(adesso)], ['Esito', b.esito], ['Seconda soluzione', b.noSol2 && b.esito === 'Completato' ? 'non presente' : ''], ['Foto modificate', b.fotoNonMod && b.esito === 'Completato' ? 'nessuna (confermato dal tecnico)' : '']].filter(function (r) { return r[1]; });
+    var dati = (b.modifica ? [['⚠ MODIFICA', 'Scheda MODIFICATA (rev. ' + b.modifica.rev + ') il ' + dataOra(adesso) + ' · sostituisce quella inviata il ' + dataOra(new Date(b.modifica.precedente))]] : []).concat([['OLO', t.olo], ['Società', t.soc], ['Cliente', t.cliente], ['Indirizzo', t.indirizzo + ', ' + t.comune + (t.prov ? ' (' + t.prov + ')' : '')],
+      ['Tecnico', S.sess.nome], ['Data e ora', dataOra(adesso)], ['Esito', b.esito], ['Seconda soluzione', b.noSol2 && b.esito === 'Completato' ? 'non presente' : ''], ['Foto modificate', b.fotoNonMod && b.esito === 'Completato' ? 'nessuna (confermato dal tecnico)' : '']].filter(function (r) { return r[1]; }));
     var rilevati = [];
     campi.forEach(function (cf) { if (risposte[cf.k] !== undefined) rilevati.push([cf.label, risposte[cf.k]]); });
     var sezioni = [{ titolo: 'Dati sopralluogo', righe: dati }];
@@ -1095,11 +1208,11 @@
       if (righe.length) sezioni.push({ titolo: 'Soluzione ' + (i + 1), righe: righe });
     });
     var ord = fotoOrdinate(b);
-    return { titolo: 'SCHEDA SOPRALLUOGO', sottotitolo: (t.soc || '') + (t.olo ? ' · ' + t.olo : '') + ' · ' + t.comune, sezioni: sezioni,
+    return { titolo: b.modifica ? 'SCHEDA SOPRALLUOGO MODIFICATA' : 'SCHEDA SOPRALLUOGO', sottotitolo: (t.soc || '') + (t.olo ? ' · ' + t.olo : '') + ' · ' + t.comune, sezioni: sezioni,
       foto: ord.map(function (f) { return { blob: f.ann || f.orig, w: f.w, h: f.h, didascalia: 'Foto ' + f.n + ' – ' + etichettaFoto(b, f) }; }) };
   }
   function modelloATesto(m, nFoto) {
-    var o = ['SOPRALLUOGO', ''];
+    var o = [(m.titolo || '').indexOf('MODIFICATA') >= 0 ? '⚠ SOPRALLUOGO – SCHEDA MODIFICATA' : 'SOPRALLUOGO', ''];
     m.sezioni.forEach(function (s) {
       o.push(s.titolo.toUpperCase());
       s.righe.forEach(function (r) { o.push(r[0] + ': ' + r[1]); });
@@ -1235,6 +1348,7 @@
       var cs = (b.coord.Civico ? ['Civico ' + b.coord.Civico.lat.toFixed(6) + ',' + b.coord.Civico.lon.toFixed(6)] : []).concat(soluzioni.map(function (s, i) { var c = b.coord[chiaveRoe(s)]; return c ? 'ROE sol. ' + (i + 1) + ' ' + c.lat.toFixed(6) + ',' + c.lon.toFixed(6) : ''; }).filter(Boolean)).join('; ');
       if (cs) sintesi = (sintesi ? sintesi + ' | ' : '') + 'Coordinate: ' + cs;
     }
+    if (b.modifica) sintesi = '⚠ MODIFICATA rev.' + b.modifica.rev + ' ' + dataOra(adesso) + (sintesi ? ' | ' + sintesi : '');
     if (!rimodulo && risposte.civico_diverso === 'Sì' && risposte.civico_reale) sintesi = 'Civico corretto: ' + risposte.civico_reale + (sintesi ? ' | ' + sintesi : '');
 
     caricaLogo().then(function (logo) { modello.logo = logo; return PdfScheda.genera(modello); }).then(function (pdf) {
@@ -1249,10 +1363,12 @@
         pdf: r.pdf, pdfCaricato: false,
         foto: b.foto.map(function (f) { return { n: f.n, orig: f.orig, ann: f.ann, w: f.w, h: f.h, caricata: { orig: false, ann: false } }; }),
         video: videoFinali.map(function (v) { return { n: v.n, blob: v.blob, mime: v.mime, ext: v.ext, sol: v.sol, inviati: 0, fatto: false }; }), videoMeta: videoMeta,
-        creato: new Date().toISOString(), tentativi: 0, errore: ''
+        creato: new Date().toISOString(), tentativi: 0, errore: '',
+        revisione: b.modifica ? b.modifica.rev : 0, codicePrec: b.modifica ? b.modifica.codicePrec : ''
       };
       var fotoTel = ord.map(function (f, i) { return { nome: 'RDS_' + nomeBase + '_' + ('0' + (i + 1)).slice(-2) + '.jpg', blob: f.ann || f.orig }; });
-      var esito = { fotoTel: fotoTel, codice: codice, id: t.id, titolo: (t.olo || '') + ' · ' + t.comune, nomeBase: nomeBase, testo: testo, pdf: r.pdf, zip: b.foto.length ? r.zip : null, creato: item.creato };
+      var esito = { fotoTel: fotoTel, codice: codice, id: t.id, titolo: (t.olo || '') + ' · ' + t.comune, nomeBase: nomeBase, testo: testo, pdf: r.pdf, zip: b.foto.length ? r.zip : null, creato: item.creato, rev: item.revisione || 0,
+        bozza: { id: b.id, esito: b.esito, risposte: b.risposte, sol: b.sol, foto: b.foto, coord: b.coord, np: b.np, pp: b.pp, noSol2: b.noSol2, fotoNonMod: b.fotoNonMod, motivo: b.motivo } };
       return dbPut('coda', item).then(function () { return dbPut('esiti', esito); }).then(function () { return dbDel('bozze', t.id); }).then(function () {
         S.inCoda[t.id] = true; S.esiti[t.id] = esito; S.bozza = null;
         return potaEsiti();
@@ -1280,6 +1396,7 @@
       (e.zip ? '<div style="height:8px"></div><button class="btn sec grande" id="waz">🖼 Invia su WhatsApp le foto (zip)</button>' : '') +
       (e.fotoTel && e.fotoTel.length ? '<div style="height:8px"></div><button class="btn sec grande" id="rullino">💾 Salva le foto nel rullino</button>' : '') +
       '<div class="azioni"><button class="btn sec flex" id="copia">📋 Copia testo</button><button class="btn sec flex" id="scarica">⬇ Salva PDF</button></div>' +
+      (e.bozza ? '<div style="height:8px"></div><button class="btn sec grande" id="modifica-ris">✏️ Modifica scheda</button>' : '') +
       '<div style="height:12px"></div><button class="btn grande" id="giro">← Torna al giro</button></div>';
     function stato() {
       var el = $('#statoDrive'); if (!el) { clearInterval(S.timer); return; }
@@ -1311,6 +1428,14 @@
     $('#copia').onclick = function () { (navigator.clipboard ? navigator.clipboard.writeText(e.testo) : Promise.reject()).then(function () { toast('Testo copiato'); }, function () { toast('Copia non riuscita'); }); };
     $('#scarica').onclick = function () { var a = document.createElement('a'); a.href = URL.createObjectURL(e.pdf); a.download = 'Scheda_' + e.nomeBase + '.pdf'; document.body.appendChild(a); a.click(); a.remove(); };
     $('#giro').onclick = function () { clearInterval(S.timer); mostraGiro(); };
+    if ($('#modifica-ris')) $('#modifica-ris').onclick = function () {
+      var t = S.giro && S.giro.tappe.filter(function (x) { return x.id === e.id; })[0];
+      if (!t) { toast('Apri la tappa dal giro'); return; }
+      dbGet('coda', e.codice).then(function (it) {
+        if (it) { toast('Attendi che la scheda sia salvata su Drive, poi modificala'); return; }
+        clearInterval(S.timer); S.stop = t; S.esiti[t.id] = e; delete S.inCoda[t.id]; modificaChiusa();
+      });
+    };
   }
 
   /* ---------- coda e sincronizzazione ---------- */
@@ -1378,7 +1503,7 @@
       return (item.video || []).reduce(function (p, v) { return p.then(function () { return caricaVideo(item, v); }); }, Promise.resolve());
     }).then(function () {
       return api('chiudi', { codice: item.codice, id: item.id, esito: item.esito, risposte: item.risposte, note: item.note, nFoto: item.foto.length,
-        testo: item.testo, soluzioni: item.soluzioni, sintesi: item.sintesi, fotoMeta: item.fotoMeta, motivo: item.motivo || '', nVideo: (item.video || []).length, videoMeta: item.videoMeta || {} });
+        testo: item.testo, soluzioni: item.soluzioni, sintesi: item.sintesi, fotoMeta: item.fotoMeta, motivo: item.motivo || '', revisione: item.revisione || 0, codicePrec: item.codicePrec || '', nVideo: (item.video || []).length, videoMeta: item.videoMeta || {} });
     }).then(function () {
       return dbDel('coda', item.codice).then(function () {
         if (S.giro) S.giro.tappe.forEach(function (t) { if (t.id === item.id) t.inviata = item.esito; });
