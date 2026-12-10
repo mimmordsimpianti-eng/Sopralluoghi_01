@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#E8650A">
+<meta name="robots" content="noindex,nofollow">
+<title>Giri – RDS Impianti</title>
+<link rel="icon" href="icon-192.png">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#F2F4F8;color:#2b2f36;-webkit-text-size-adjust:100%}
+  header{background:#4A4F57;color:#fff;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;display:flex;align-items:center;gap:10px}
+  header img{height:30px} header b{font-size:17px}
+  main{max-width:560px;margin:0 auto;padding:14px 14px 90px}
+  .card{background:#fff;border:1px solid #d9dde4;border-radius:14px;padding:14px;margin-bottom:12px}
+  .card h2{margin:0 0 4px;font-size:17px}
+  .muto{color:#6b7280;font-size:14px}
+  input[type=password],input[type=text]{width:100%;padding:14px;font-size:17px;border:1px solid #b8bec9;border-radius:10px;margin:10px 0}
+  button{font:inherit;border:0;border-radius:12px;padding:15px;font-size:17px;font-weight:600;width:100%;cursor:pointer}
+  .pri{background:#E8650A;color:#fff} .sec{background:#e6e9ef;color:#2b2f36} .peri{background:#fff;color:#c0392b;border:1px solid #c0392b;padding:10px;font-size:15px}
+  button:disabled{opacity:.5}
+  .tec{display:flex;gap:12px;align-items:center}
+  .tec input{width:26px;height:26px;flex:none}
+  .badge{font-size:13px;padding:3px 9px;border-radius:99px;background:#fde8d6;color:#a8470a;font-weight:600;white-space:nowrap}
+  .badge.ok{background:#d9f2e0;color:#17643a}
+  details{margin-top:8px} summary{color:#4A4F57;font-weight:600;padding:6px 0}
+  .t{font-size:14px;padding:5px 0;border-top:1px solid #eef0f4;display:flex;gap:8px}.t b{min-width:22px}
+  .err{background:#fde2e0;color:#8a1f17;border-radius:10px;padding:12px;margin:10px 0}
+  .okm{background:#d9f2e0;color:#17643a;border-radius:10px;padding:12px;margin:10px 0}
+  .barra{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #d9dde4;padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+  .barra .in{max-width:560px;margin:0 auto}
+  .dl{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:20px;z-index:9}
+  .dl div{background:#fff;border-radius:16px;padding:18px;max-width:420px;width:100%} .dl p{white-space:pre-wrap;margin:0 0 14px}
+  .dl .r{display:flex;gap:10px}
+</style>
+</head>
+<body>
+<header><img src="logo.png" alt="RDS"><b>Giri – ufficio</b></header>
+<main id="m"></main>
+<div class="barra" id="barra" style="display:none"><div class="in"></div></div>
+<script src="config.js"></script>
+<script src="ufficio.js"></script>
+</body>
+</html>

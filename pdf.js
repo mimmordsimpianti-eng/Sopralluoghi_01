@@ -42,7 +42,11 @@ var PdfScheda = (function () {
   function num(n) { return (Math.round(n * 100) / 100).toString(); }
   var TEAL = '0.91 0.46 0.10', GRIGIO = '0.29 0.31 0.34', W = 595.28, H = 841.89, M = 40;
 
-  function leggi(blob) { return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(new Uint8Array(r.result)); }; r.onerror = rej; r.readAsArrayBuffer(blob); }); }
+  function leggiFR(blob) { return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(new Uint8Array(r.result)); }; r.onerror = function () { rej(new Error('foto non leggibile')); }; r.readAsArrayBuffer(blob); }); }
+  function leggi(blob) {   // più strade: su iPhone un blob può non essere leggibile con FileReader ma sì con arrayBuffer()/Response
+    var p = (blob && blob.arrayBuffer) ? blob.arrayBuffer().then(function (b) { return new Uint8Array(b); }) : Promise.reject();
+    return p.catch(function () { return new Response(blob).arrayBuffer().then(function (b) { return new Uint8Array(b); }); }).catch(function () { return leggiFR(blob); });
+  }
 
   /* modello: {titolo, sottotitolo, sezioni:[{titolo, righe:[[etichetta, valore]], testo}], foto:[{blob,w,h,didascalia}], logo:{blob,w,h}|null} */
   function genera(m) {

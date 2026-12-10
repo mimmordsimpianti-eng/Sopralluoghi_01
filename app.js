@@ -142,14 +142,14 @@
 
   function urlNavigaTappa(t) {
     var dest = (t.lat !== null && t.lon !== null) ? t.lat + ',' + t.lon : encodeURIComponent([t.indirizzo, t.comune, t.prov, 'Italia'].join(', '));
-    return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + dest;
+    return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&avoid=ferries&destination=' + dest;
   }
   function urlNavigaGiro(tappe) {
     var rimaste = tappe.filter(function (t) { return !stopChiusa(t); }).slice(0, 10);
     if (!rimaste.length) return null;
     function pt(t) { return (t.lat !== null && t.lon !== null) ? t.lat + ',' + t.lon : [t.indirizzo, t.comune, t.prov, 'Italia'].join(', '); }
     var dest = rimaste[rimaste.length - 1], way = rimaste.slice(0, -1).map(pt).join('|');
-    return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + encodeURIComponent(pt(dest)) + (way ? '&waypoints=' + encodeURIComponent(way) : '');
+    return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&avoid=ferries&destination=' + encodeURIComponent(pt(dest)) + (way ? '&waypoints=' + encodeURIComponent(way) : '');
   }
 
   function mostraGiro() {
@@ -840,7 +840,7 @@
       (b.modifica ? '<div class="info" style="border-left:4px solid var(--arancio)"><b>✏️ Stai modificando una scheda già inviata</b><div>All\'invio l\'ufficio riceve la scheda segnata come “MODIFICATA (rev. ' + b.modifica.rev + ')” e la precedente viene marcata come sostituita. I video già inviati restano nella cartella precedente.</div></div>' : '') +
       (chiusa ? '<div class="info">Questo sopralluogo risulta già chiuso (' + esc(t.inviata || t.stato) + '). Puoi guardarlo' + (puoModificare(t) ? '.</div><button type="button" class="btn grande" id="modifica-chiusa">✏️ Modifica scheda</button>' : ', ma l\'invio è bloccato.</div>') : '') +
       '<label class="etic">Esito del sopralluogo</label><div class="seg" id="esito">' +
-      ['Completato', 'Da rimodulare', 'Annullato'].map(function (o) { return '<button type="button" data-esito="' + o + '" class="' + (b.esito === o ? 'on' : '') + '">' + o + '</button>'; }).join('') + '</div>' +
+      ['Completato', 'Da rimodulare'].map(function (o) { return '<button type="button" data-esito="' + o + '" class="' + (b.esito === o ? 'on' : '') + '">' + o + '</button>'; }).join('') + '</div>' +
       '<div id="blocco-rim" class="nascosto"><div class="info" style="border-left:4px solid var(--arancio)"><b>DA RIMODULARE</b><br>Scrivi il motivo e scatta una foto che dimostri che sei presente al civico: senza foto non puoi chiudere. Il sopralluogo torna in “Da fare” per l\'ufficio (la SLA continua a salire).</div>' +
       '<label class="etic">Motivo del rimodulo <span class="obb">*</span></label><textarea id="motivo-rim" placeholder="es. cliente assente, accesso non possibile, indirizzo errato…">' + esc(b.motivo || '') + '</textarea></div>' +
       '<div id="campi">' + htmlCampiConCivico(campi, b, chiusa) + '</div>' +
@@ -1351,7 +1351,15 @@
     if (b.modifica) sintesi = '⚠ MODIFICATA rev.' + b.modifica.rev + ' ' + dataOra(adesso) + (sintesi ? ' | ' + sintesi : '');
     if (!rimodulo && risposte.civico_diverso === 'Sì' && risposte.civico_reale) sintesi = 'Civico corretto: ' + risposte.civico_reale + (sintesi ? ' | ' + sintesi : '');
 
-    caricaLogo().then(function (logo) { modello.logo = logo; return PdfScheda.genera(modello); }).then(function (pdf) {
+    function rileggi(bl) { var p = (bl && bl.arrayBuffer) ? bl.arrayBuffer() : new Response(bl).arrayBuffer(); return p.catch(function () { return new Response(bl).arrayBuffer(); }).then(function (ab) { return new Blob([ab], { type: bl.type || 'image/jpeg' }); }); }
+    function rinfrescaFoto() {   // ricrea in memoria ogni foto: se una non è più leggibile si usa l'originale, e se manca anche quella si ferma con un messaggio chiaro
+      return Promise.all(b.foto.map(function (f) {
+        return (f.ann ? rileggi(f.ann).then(function (x) { f.ann = x; }, function () { f.ann = null; }) : Promise.resolve()).then(function () {
+          return rileggi(f.orig).then(function (x) { f.orig = x; }, function () { if (!f.ann) throw new Error('la foto ' + f.n + ' non è più leggibile: eliminala e rifalla'); });
+        });
+      }));
+    }
+    rinfrescaFoto().then(function () { ord = fotoOrdinate(b); (modello.foto || []).forEach(function (m, i) { if (ord[i]) m.blob = ord[i].ann || ord[i].orig; }); return caricaLogo(); }).then(function (logo) { modello.logo = logo; return PdfScheda.genera(modello); }).then(function (pdf) {
       return ZipFoto.crea(ord.map(function (f) {
         return { nome: 'foto_' + ('0' + f.n).slice(-2) + '_' + soloAscii(etichettaFoto(b, f)) + '.jpg', blob: f.ann || f.orig };
       })).then(function (zip) { return { pdf: pdf, zip: zip }; });
@@ -1374,7 +1382,7 @@
         return potaEsiti();
       }).then(function () { mostraRisultato(esito); sincronizza(); });
     }).catch(function (e) {
-      toast('Errore nella preparazione: ' + (e && e.message ? e.message : e));
+      toast('Errore nella preparazione: ' + (e && e.message ? e.message : 'una foto o il PDF non si leggono, riprova') + (e && e.type ? ' (' + e.type + ')' : ''));
       var b2 = $('#invia'); if (b2) { b2.disabled = false; b2.textContent = '✓ Concludi sopralluogo'; }
     });
   }
@@ -1532,4 +1540,10 @@
     navigator.serviceWorker.register('sw.js').catch(function () { /* l'app funziona anche senza */ });
   }
   avvia();
+})();
+
+/* etichetta versione (in basso a destra): serve a controllare che il telefono abbia l'ultima app */
+(function () {
+  function metti() { if (document.getElementById('ver-app')) return; var d = document.createElement('div'); d.id = 'ver-app'; d.textContent = 'v35'; d.style.cssText = 'position:fixed;bottom:2px;right:6px;font-size:10px;color:#8a93a0;pointer-events:none;z-index:1'; document.body.appendChild(d); }
+  if (document.body) metti(); else document.addEventListener('DOMContentLoaded', metti);
 })();
